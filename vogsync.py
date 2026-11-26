@@ -393,8 +393,12 @@ def command_deploy(args: argparse.Namespace, root: Path) -> None:
         raise ToolError("Invalid target branch: {!r}".format(args.branch))
     git(["check-ref-format", "refs/heads/" + args.branch], root)
     require_head(root)
-    if git(["status", "--porcelain"], root).stdout.strip():
-        raise ToolError("Working tree is dirty. Commit or stash changes before deploying.")
+    for marker in ("MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD", "rebase-merge", "rebase-apply", "BISECT_LOG"):
+        path = Path(git(["rev-parse", "--git-path", marker], root).stdout.strip())
+        if (root / path).exists():
+            raise ToolError("Git operation in progress ({}) in {}; finish it before deploying.".format(marker, root))
+    if git(["status", "--porcelain", "--untracked-files=all", "--", ":(literal)" + args.project], root).stdout.strip():
+        raise ToolError("Working tree is dirty in {}. Commit or stash changes in {} before deploying.".format(args.project, args.project))
     tracking = upstream(root)
     if args.pull:
         git(["pull", "--ff-only"], root)
@@ -845,9 +849,13 @@ def command_group_deploy(args: argparse.Namespace, root: Path) -> None:
     target = git(["rev-parse", "HEAD"], group).stdout.strip()
     if pointers(root, args.project) != (target, target):
         raise ToolError("Parent committed/index pointers must match group HEAD. Review changes, then run 'vogsync pin {}'.".format(args.project))
-    for repository in (root, group):
-        if git(["status", "--porcelain", "--untracked-files=all", "--ignore-submodules=none"], repository).stdout.strip():
-            raise ToolError("Working tree is dirty in {}. Commit or stash explicitly before deploying.".format(repository))
+    for kind in ([], ["--cached"]):
+        if git(["diff", *kind, "--name-only", "--", ".gitmodules"], root).stdout.strip():
+            raise ToolError("Commit or restore .gitmodules registration changes explicitly before deploying.")
+    if git(["status", "--porcelain", "--untracked-files=all", "--ignore-submodules=none"], group).stdout.strip():
+        raise ToolError("Working tree is dirty in {}. Commit or stash explicitly before deploying.".format(group))
+    if git(["status", "--porcelain", "--untracked-files=all", "--ignore-submodules=none", "--", ":(literal)" + args.project], root).stdout.strip():
+        raise ToolError("Working tree is dirty in {}. Commit or stash changes in {} before deploying.".format(args.project, args.project))
     url = configured_url(load_config(root), args.project)
     check_url(url)
     git(["check-ref-format", "refs/heads/" + args.branch], root)
@@ -860,7 +868,8 @@ def command_group_deploy(args: argparse.Namespace, root: Path) -> None:
     # A push hook can modify either checkout. Never deploy a newly selected HEAD.
     if (git(["rev-parse", "HEAD"], group).stdout.strip() != target or
             pointers(root, args.project) != (target, target) or
-            any(git(["status", "--porcelain", "--ignore-submodules=none"], repo).stdout.strip() for repo in (root, group))):
+            git(["status", "--porcelain", "--untracked-files=all", "--ignore-submodules=none"], group).stdout.strip() or
+            git(["status", "--porcelain", "--untracked-files=all", "--ignore-submodules=none", "--", ":(literal)" + args.project, ".gitmodules"], root).stdout.strip()):
         raise ToolError("Group and parent pushes succeeded, but local state changed during push; Vogsphere was not updated. Review before retrying.")
     try:
         safe_destination(root, url, group)
@@ -919,7 +928,7 @@ def command_doctor(root: Path, check_remote: bool, target_branch: str) -> bool:
             report("WARN", str(exc))
     dirty = check_git("Working-tree status readable", ["status", "--porcelain"])
     if dirty is not None:
-        report("WARN" if dirty else "OK", "Uncommitted changes; commit or stash before deploy." if dirty else "Working tree is clean.")
+        report("WARN" if dirty else "OK", "Uncommitted changes; commit or stash changes in a project before deploying it." if dirty else "Working tree is clean.")
     for marker in ("MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD", "rebase-merge", "rebase-apply", "BISECT_LOG"):
         path = git(["rev-parse", "--git-path", marker], root).stdout.strip()
         if (root / path).exists():

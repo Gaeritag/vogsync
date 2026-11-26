@@ -191,8 +191,9 @@ vogsync deploy libft --dry-run
 vogsync deploy libft
 ```
 
-Le répertoire de travail doit être propre pour `deploy` : commitez ou mettez
-de côté les changements avant de déployer. Seul l'historique déjà commité du
+Le projet cible doit être propre pour `deploy` : commitez ou mettez
+de côté ses changements avant de déployer (les modifications non commitées dans
+d'autres projets ne bloquent pas le déploiement). Seul l'historique déjà commité du
 projet est extrait. Le dry-run vérifie la connexion en lecture, pas les droits
 de push ; il ne pousse aucune référence.
 
@@ -227,8 +228,8 @@ Le nom signifie **déployer un projet**. Depuis le monorepo :
 vogsync deploy libft
 ```
 
-1. Vérifie que `libft` existe, que le répertoire de travail est propre et que la
-   branche courante possède un suivi distant.
+1. Vérifie que `libft` existe, que le projet `libft` est propre (sans opération
+   Git en cours dans le dépôt) et que la branche courante possède un suivi distant.
 2. Extrait l'historique déjà commité de `libft` avec `git subtree split`.
 3. Pousse **tout le monorepo** vers son suivi distant, normalement GitHub,
    **sans forcer**.
@@ -397,7 +398,7 @@ HEAD, le pointeur de l'index parent et le pointeur du commit parent. Ils restent
 hors ligne sans `--remote`, sans initialiser, fetcher ou changer de branche.
 
 Le déploiement de groupe utilise **son historique directement**, sans subtree.
-Il exige les deux dépôts initialisés et propres, des branches avec suivis, et
+Il exige le groupe initialisé et propre, `.gitmodules` propre, des branches avec suivis, et
 un pointeur parent commité (et indexé) identique au HEAD du groupe. Un HEAD de
 groupe détaché est refusé pour commit/pin/push/deploy : sélectionnez une branche.
 L'ordre réel est : push normal du groupe, push normal du parent, puis **push
@@ -683,7 +684,7 @@ vogsync deploy libft
 ```
 
 Replace the example URL with the repository URL supplied by your school.
-`deploy` deploys committed history only and requires a clean working tree.
+`deploy` deploys committed history only and requires the target project to be clean.
 
 ## Commands
 
@@ -766,8 +767,8 @@ branch even when combined with `--dry-run`.
 
 From your monorepo, `vogsync deploy libft`:
 
-1. Checks that the project exists, the working tree is clean, and the current
-   branch has an upstream.
+1. Checks that the project exists, the target project has no uncommitted changes
+   (and no Git operation is in progress), and the current branch has an upstream.
 2. Extracts `libft`'s committed history using `git subtree split`.
 3. Pushes **the whole monorepo** to its upstream, normally GitHub, **without force**.
 4. **Force-pushes** the extracted history to the configured libft Vogsphere repo.
@@ -955,7 +956,7 @@ parent pointer, plus missing deployment URLs. Offline checks never clone,
 initialize, fetch or select a branch. A detached group HEAD is blocked for
 commit/pin/push/deploy: select a branch explicitly first.
 
-Group `deploy` requires both repositories initialized and clean, branches with
+Group `deploy` requires the group initialized and clean, `.gitmodules` clean, branches with
 upstreams, and committed/index parent pointers matching group HEAD. It deploys
 the group's **committed history directly**, not a subtree split:
 

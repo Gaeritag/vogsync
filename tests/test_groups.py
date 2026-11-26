@@ -582,6 +582,14 @@ class GroupTests(unittest.TestCase):
         (self.group / "code.c").write_text("dirty\n")
         self.fails("deploy", "push_swap", "--dry-run", text="dirty")
 
+    def test_deploy_allows_unrelated_parent_dirty_files_but_blocks_dirty_gitmodules(self):
+        (self.root / "regular" / "file").write_text("unrelated wip\n")
+        (self.root / "untracked.txt").write_text("untracked\n")
+        self.ok("deploy", "push_swap", "--dry-run")
+        with (self.root / ".gitmodules").open("a") as handle:
+            handle.write("\n# uncommitted edit\n")
+        self.fails("deploy", "push_swap", "--dry-run", text=".gitmodules registration changes")
+
     def test_deploy_rejects_main_group_and_rewritten_destinations(self):
         for destination in (self.parent_remote, self.collaboration, self.root, self.group):
             self.configure(destination)

@@ -156,6 +156,41 @@ class DeployTests(unittest.TestCase):
         self.assertEqual(self.git("rev-parse", "main", root=self.github), self.initial)
         self.assert_not_deployed()
 
+    def test_untracked_or_staged_file_in_target_project_stops_deploy(self):
+        untracked = self.root / "libft" / "new.c"
+        untracked.write_text("not tracked\n")
+        with self.assertRaisesRegex(vogsync.ToolError, "dirty"):
+            self.deploy("--dry-run")
+        self.git("add", "libft/new.c")
+        with self.assertRaisesRegex(vogsync.ToolError, "dirty"):
+            self.deploy("--dry-run")
+        self.assert_not_deployed()
+
+    def test_unrelated_dirty_files_do_not_block_deploy(self):
+        (self.root / "README.md").write_text("unstaged root edit\n")
+        other = self.root / "other_project"
+        other.mkdir()
+        (other / "wip.c").write_text("staged wip\n")
+        self.git("add", "other_project/wip.c")
+        (other / "notes.txt").write_text("untracked wip\n")
+        self.deploy("--dry-run")
+        self.assert_not_deployed()
+        self.deploy()
+        self.assertEqual(self.git("rev-parse", "main", root=self.github), self.git("rev-parse", "HEAD"))
+        self.assertEqual(self.git("show", "main:README.md", root=self.github), "whole monorepo")
+        self.assertEqual(self.git("ls-tree", "--name-only", "master", root=self.vogsphere), "code.c")
+        self.assertEqual(self.git("show", "master:code.c", root=self.vogsphere), "updated")
+
+    def test_git_operation_in_progress_stops_deploy(self):
+        merge_head = self.root / ".git" / "MERGE_HEAD"
+        merge_head.write_text(self.git("rev-parse", "HEAD") + "\n")
+        try:
+            with self.assertRaisesRegex(vogsync.ToolError, "operation in progress"):
+                self.deploy("--dry-run")
+        finally:
+            merge_head.unlink()
+        self.assert_not_deployed()
+
     def test_pull_then_deploy_updates_both_destinations(self):
         # Publish the new commit, then test pulling from the old tip in this
         # disposable clone. No user repository or network is involved.
