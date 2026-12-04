@@ -1,0 +1,83 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+
+    runs-on: ${{ matrix.os }}
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Run test suite
+        run: python -W default -m unittest discover -s tests -v
+
+      - name: Verify tag matches package version
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          TAG_NAME: ${{ github.ref_name }}
+        run: python scripts/build_release.py --output-dir dist --check-version "$TAG_NAME"
+
+  release:
+    needs: verify
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Build distribution artifacts
+        env:
+          TAG_NAME: ${{ github.ref_name }}
+        run: python3 scripts/build_release.py --output-dir dist --check-version "$TAG_NAME"
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          generate_release_notes: true
+          body: |
+            ## Installation
+
+            ### Linux / macOS
+            ```sh
+            curl -fL -o ~/.local/bin/vogsync https://github.com/${{ github.repository }}/releases/download/${{ github.ref_name }}/vogsync
+            chmod +x ~/.local/bin/vogsync
+            ```
+            Or run the cross-platform bundle directly with `python3 vogsync.pyz`.
+
+            ### Windows
+            Download `vogsync-windows.zip`, extract `vogsync.py` and `vogsync.bat` into `%LOCALAPPDATA%\vogsync\bin`, and add that folder to your user `PATH`.
+
+            ### Checksums
+            Verify downloads against `SHA256SUMS.txt`.
+          files: |
+            dist/vogsync
+            dist/vogsync.pyz
+            dist/vogsync-windows.zip
+            dist/SHA256SUMS.txt
