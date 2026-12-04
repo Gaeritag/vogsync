@@ -116,7 +116,7 @@ def repository_root() -> Path:
 def active_project(root: Path) -> Optional[str]:
     """Return the top-level directory containing the working directory."""
     try:
-        parts = Path.cwd().resolve().relative_to(root).parts
+        parts = Path.cwd().resolve().relative_to(root.resolve()).parts
     except ValueError:
         raise ToolError("The current directory is outside the repository root.")
     return parts[0] if parts else None
@@ -269,7 +269,7 @@ def pin_group(root: Path, project: str, expected: Optional[str] = None) -> bool:
             git(["update-index", "--add", "--cacheinfo", "160000,{},{}".format(target, project)], root, env=env)
             tree = git(["write-tree"], root, env=env).stdout.strip()
             message = temporary / "message"
-            message.write_text("chore({}): update group repository revision\n".format(project), encoding="utf-8")
+            message.write_bytes("chore({}): update group repository revision\n".format(project).encode("utf-8"))
             hook_env = dict(env, GIT_EDITOR=":")
             for hook, arguments in (("pre-commit", []), ("prepare-commit-msg", [str(message), "message"]), ("commit-msg", [str(message)])):
                 git(["hook", "run", "--ignore-missing", hook, "--", *arguments], root, env=hook_env)

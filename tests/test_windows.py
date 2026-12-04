@@ -112,7 +112,7 @@ class WindowsInstallTests(unittest.TestCase):
     def test_native_windows_install_launcher_and_update(self):
         def batch(path, *args):
             command = subprocess.list2cmdline([str(path), *args])
-            return subprocess.run(["cmd.exe", "/d", "/s", "/c", '"' + command + '"'],
+            return subprocess.run('cmd.exe /d /s /c "' + command + '"',
                                   cwd=self.base, env=self.env, capture_output=True, text=True)
         result = self.run_installer()
         self.assertEqual(result.returncode, 0, result.stderr)

@@ -114,7 +114,7 @@ class ConfigTests(unittest.TestCase):
         self.assertEqual(k_scp, k_ssh22)
         self.assertNotEqual(k_scp, k_ssh_alt)
 
-        f_local = config.destination_key(self.root, "file://localhost" + (self.base / "bare.git").as_posix())
+        f_local = config.destination_key(self.root, "file://localhost/" + (self.base / "bare.git").as_posix().lstrip("/"))
         f_plain = config.destination_key(self.root, str(self.base / "bare.git"))
         self.assertEqual(f_local, f_plain)
 

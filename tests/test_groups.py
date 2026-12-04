@@ -181,7 +181,7 @@ class GroupTests(unittest.TestCase):
         self.assertEqual(groups.pointers(self.root, "push_swap")[0], self.sha(self.group))
         self.assertIn("feat: source", self.ok("log", cwd=sub))
         output = self.ok("status", cwd=sub)
-        self.assertIn(str(self.root), output)
+        self.assertIn(str(self.root.resolve()), output)
         self.assertIn("Inside group", output)
         self.assertIn(str(self.destination), self.ok("remote", "get", "push_swap", cwd=sub))
 
@@ -314,8 +314,8 @@ class GroupTests(unittest.TestCase):
         self.change(staged=True)
         blob = self.git("rev-parse", "HEAD:code.c")
         subprocess.run(["git", "update-index", "--index-info"], cwd=self.root, check=True,
-                       input="0 {}\tcode.c\n100644 {} 1\tcode.c\n100644 {} 2\tcode.c\n".format("0" * 40, blob, blob),
-                       capture_output=True, text=True)
+                       input="0 {}\tcode.c\n100644 {} 1\tcode.c\n100644 {} 2\tcode.c\n".format("0" * 40, blob, blob).encode("utf-8"),
+                       capture_output=True)
         before = self.git("ls-files", "--stage")
         self.fails("commit", "push_swap", "-m", "fix", text="Unresolved merge conflict")
         self.assertEqual(self.sha(self.group), self.initial_group)

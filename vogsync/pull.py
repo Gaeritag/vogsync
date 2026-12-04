@@ -89,7 +89,7 @@ def commit_pulled_project(root: Path, project: str, branch: str, target_tree: st
             parents = ["-p", old_head]
             text = "[{}] Pull and merge from {}\n".format(project, branch)
         message = temporary / "message"
-        message.write_text(text, encoding="utf-8")
+        message.write_bytes(text.encode("utf-8"))
         commit = git(
             ["commit-tree", *(["-S"] if signing else []), new_root_tree, *parents, "-F", str(message)],
             root,

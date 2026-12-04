@@ -366,27 +366,24 @@ class PullTests(unittest.TestCase):
         blob = subprocess.run(
             ["git", "hash-object", "-w", "--stdin"],
             cwd=bad2,
-            input="gitdir: ../.git\n",
+            input=b"gitdir: ../.git\n",
             check=True,
             capture_output=True,
-            text=True,
-        ).stdout.strip()
+        ).stdout.decode("utf-8").strip()
         sub_tree = subprocess.run(
             ["git", "mktree"],
             cwd=bad2,
-            input=f"100644 blob {blob}\t.git\n",
+            input=f"100644 blob {blob}\t.git\n".encode("utf-8"),
             check=True,
             capture_output=True,
-            text=True,
-        ).stdout.strip()
+        ).stdout.decode("utf-8").strip()
         root_tree = subprocess.run(
             ["git", "mktree"],
             cwd=bad2,
-            input=f"040000 tree {sub_tree}\tsub\n",
+            input=f"040000 tree {sub_tree}\tsub\n".encode("utf-8"),
             check=True,
             capture_output=True,
-            text=True,
-        ).stdout.strip()
+        ).stdout.decode("utf-8").strip()
         bad2_commit = subprocess.run(
             ["git", "-c", "user.name=T", "-c", "user.email=t@e", "commit-tree", root_tree, "-m", "nested git file"],
             cwd=bad2,

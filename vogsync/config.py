@@ -96,6 +96,8 @@ def destination_key(root: Path, url: str) -> str:
     url = git(["ls-remote", "--get-url", "--", url], root).stdout.strip()
     # Drive-letter paths are local destinations, not SCP-style host:path URLs.
     if re.match(r"^[A-Za-z]:[/\\]", url) or url.startswith("\\\\"):
+        if os.name == "nt" and not url.startswith("\\\\"):
+            url = os.path.realpath(url)
         return ntpath.normcase(ntpath.normpath(url))
     if "://" in url:
         try:
@@ -116,7 +118,10 @@ def destination_key(root: Path, url: str) -> str:
         if parsed.netloc and parsed.netloc.lower() != "localhost":
             return ntpath.normcase(ntpath.normpath("//" + parsed.netloc + url))
         if re.match(r"^/[A-Za-z]:/", url):
-            return ntpath.normcase(ntpath.normpath(url[1:]))
+            local = url[1:]
+            if os.name == "nt":
+                local = os.path.realpath(local)
+            return ntpath.normcase(ntpath.normpath(local))
     elif re.match(r"^(?:[^/@:]+@)?[^/:]+:", url):
         host, path = url.split(":", 1)
         return "{}:{}".format(host.split("@")[-1].lower(), path.lstrip("/").rstrip("/").removesuffix(".git"))
