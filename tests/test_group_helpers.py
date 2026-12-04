@@ -12,7 +12,7 @@ import unittest
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from vogsync import cli, deploy as deploy_mod, groups, output
+from vogsync import cli, deploy as deploy_mod, groups, output, tui
 
 
 class GroupHelperTests(unittest.TestCase):
@@ -172,6 +172,11 @@ class GroupHelperTests(unittest.TestCase):
         # Unrelated staged change in parent is preserved while syncing and pinning.
         (self.root / "regular" / "file.c").write_text("unrelated staged\n")
         self.git("add", "regular/file.c")
+
+        # TUI analyzer detects behind group after fetch.
+        self.git("fetch", root=group)
+        state = tui.analyze_repo(self.root)
+        self.assertIn(("sync_group", "minishell"), [(r.action, r.project) for r in state.recommendations])
 
         out = self.ok("group", "sync", "minishell", "--push")
         self.assertIn("Updated group minishell", out)

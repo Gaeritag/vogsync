@@ -1,6 +1,7 @@
 """CLI argument parsing and subcommand dispatch."""
 
 import argparse
+import sys
 
 from .commands import (
     command_commit,
@@ -20,13 +21,14 @@ from .groups import (
 )
 from .output import PROG, ToolError, VERSION, say
 from .pull import command_pull
+from .tui import command_tui
 
 
 def build_parser() -> argparse.ArgumentParser:
     """Build the CLI with its fixed command name."""
     parser = argparse.ArgumentParser(prog=PROG, description="Manage project-specific Vogsphere deployments from a main repo.")
     parser.add_argument("-v", "--version", action="version", version="%(prog)s " + VERSION)
-    commands = parser.add_subparsers(dest="command", required=True)
+    commands = parser.add_subparsers(dest="command", required=False)
     remote = commands.add_parser("remote", help="Manage project remote URLs.")
     remotes = remote.add_subparsers(dest="remote_command", required=True)
     remote_set = remotes.add_parser("set", help="Set a project's remote URL.")
@@ -98,6 +100,11 @@ def main() -> int:
     parser = build_parser()
     args = parser.parse_args()
     try:
+        if args.command is None:
+            if not (sys.stdin.isatty() and sys.stdout.isatty()):
+                print(parser.format_usage(), end="", file=sys.stderr)
+                return 2
+            return command_tui()
         root = repository_root()
         if args.command == "remote":
             command_remote(args, root)
