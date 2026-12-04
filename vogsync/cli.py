@@ -12,7 +12,12 @@ from .commands import (
 from .deploy import command_deploy
 from .doctor import command_doctor
 from .git import git
-from .groups import repository_root
+from .groups import (
+    command_group_add,
+    command_group_init,
+    command_group_sync,
+    repository_root,
+)
 from .output import PROG, ToolError, VERSION, say
 from .pull import command_pull
 
@@ -39,12 +44,26 @@ def build_parser() -> argparse.ArgumentParser:
     commit.add_argument("--no-pin", action="store_true", help="Group only: commit without recording the parent pointer; --push pushes only the group.")
     pin = commands.add_parser("pin", help="Commit only a registered group's current pointer in the parent (no push).")
     pin.add_argument("project", help="Registered top-level group name; already recorded is a safe no-op.")
+    group = commands.add_parser("group", help="Add, initialize, or sync shared group repositories.")
+    group_commands = group.add_subparsers(dest="group_command", required=True)
+    group_add = group_commands.add_parser("add", help="Register a shared collaboration repository as a top-level group submodule.")
+    group_add.add_argument("url", help="Shared collaboration repository URL (e.g. GitHub).")
+    group_add.add_argument("project", help="Top-level directory name for the group project.")
+    group_add.add_argument("--branch", default=None, help="Branch to track in the group submodule.")
+    group_init = group_commands.add_parser("init", help="Initialize an existing group submodule and select its tracking branch.")
+    group_init.add_argument("project", help="Registered top-level group name.")
+    group_init.add_argument("--branch", default=None, help="Branch to select after initializing.")
+    group_sync = group_commands.add_parser("sync", help="Fast-forward a group from its collaboration upstream and pin the parent pointer.")
+    group_sync.add_argument("project", nargs="?", help="Registered top-level group name; defaults to cwd.")
+    group_sync.add_argument("--no-pin", action="store_true", help="Do not create the parent pointer commit.")
+    group_sync.add_argument("-p", "--push", action="store_true", help="Push the updated parent pointer to its upstream after pinning.")
     deploy = commands.add_parser("deploy", help="Push the main repo to its upstream, then deploy a project.",
                                  description="Push group (if applicable), then main repo upstreams without force; force-push project history only to Vogsphere. Groups require clean branches/upstreams and a matching committed parent pointer; --pull is unsupported for groups.")
     deploy.add_argument("project")
     deploy.add_argument("--pull", action="store_true", help="Regular projects only: fast-forward parent first, even in dry runs. Rejected for groups.")
     deploy.add_argument("--dry-run", action="store_true", help="Select committed history and check remote read connectivity without pushing. Groups never update branches/pointers.")
     deploy.add_argument("--branch", default="master", help="Target remote branch (default: master).")
+    deploy.add_argument("--force", action="store_true", help="Group only: allow force-pushing even if Vogsphere has commits not in the local group branch.")
     pull = commands.add_parser(
         "pull",
         help="Pull a project from its configured remote URL into its project folder.",
@@ -54,6 +73,7 @@ def build_parser() -> argparse.ArgumentParser:
     pull.add_argument("--branch", default="master", help="Remote branch to pull from (default: master).")
     pull.add_argument("--dry-run", action="store_true", help="Check remote branch reachability without pulling or changing local files.")
     pull.add_argument("--force", action="store_true", help="Regular projects only: replace the project directory with the remote branch in a new commit on unrelated histories or conflicts.")
+    pull.add_argument("--upstream", action="store_true", help="Group only: fast-forward from the group's collaboration upstream and pin the parent pointer.")
     status = commands.add_parser("status", help="Show repository status and configured remotes.")
     status.add_argument("project", nargs="?", help="Show only this project's changes and remote (default: whole repo).")
     status.add_argument("-r", "--remote", action="store_true", help="Check synchronization with Vogsphere remotes (requires network).")
@@ -75,7 +95,8 @@ def build_parser() -> argparse.ArgumentParser:
 
 def main() -> int:
     """Dispatch a command and convert expected failures to exit codes."""
-    args = build_parser().parse_args()
+    parser = build_parser()
+    args = parser.parse_args()
     try:
         root = repository_root()
         if args.command == "remote":
@@ -84,6 +105,13 @@ def main() -> int:
             command_commit(args, root)
         elif args.command == "pin":
             command_pin(args, root)
+        elif args.command == "group":
+            if args.group_command == "add":
+                command_group_add(args, root)
+            elif args.group_command == "init":
+                command_group_init(args, root)
+            elif args.group_command == "sync":
+                command_group_sync(args, root)
         elif args.command == "deploy":
             command_deploy(args, root)
         elif args.command == "pull":

@@ -161,6 +161,11 @@ def merge_base(root: Path, first: str, second: str) -> Optional[str]:
     raise ToolError("git merge-base failed:\n{}".format(detail))
 
 
+def commit_exists(root: Path, rev: str) -> bool:
+    """Return whether rev exists as a commit object in the repository."""
+    return _run_git(["cat-file", "-e", rev + "^{commit}"], root).returncode == 0
+
+
 def preflight_repository(root: Path, push: bool = False, own_index_lock: bool = False, identity: bool = True) -> None:
     """Check local write prerequisites without changing refs, branches or files."""
     require_head(root)

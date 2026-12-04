@@ -2,10 +2,13 @@
 
 import argparse
 from pathlib import Path
+from typing import Optional
 
 from .config import check_url, configured_url, load_config
 from .git import (
+    commit_exists,
     git,
+    is_ancestor,
     preflight_repository,
     push_upstream,
     remote_head,
@@ -21,6 +24,22 @@ from .groups import (
     safe_destination,
 )
 from .output import ToolError, say
+
+
+def _check_group_vogsphere_overwrite(group: Path, url: str, branch: str, target: str,
+                                     project: str, force: bool) -> Optional[str]:
+    """Prevent silently overwriting newer teammate commits already on Vogsphere."""
+    remote = remote_head(group, url, branch)
+    if remote and remote != target and not force:
+        if not (commit_exists(group, remote) and is_ancestor(group, remote, target)):
+            raise ToolError(
+                "Vogsphere branch {!r} is at {}, which is not in local group {!r} HEAD ({}). "
+                "A teammate may have deployed newer commits. Run 'vogsync pull {} --branch {}' or "
+                "'vogsync group sync {}' first, or re-run with '--force' to overwrite Vogsphere.".format(
+                    branch, remote[:12], project, target[:12], project, branch, project
+                )
+            )
+    return remote
 
 
 def command_group_deploy(args: argparse.Namespace, root: Path) -> None:
@@ -45,8 +64,9 @@ def command_group_deploy(args: argparse.Namespace, root: Path) -> None:
     check_url(url)
     git(["check-ref-format", "refs/heads/" + args.branch], root)
     safe_destination(root, url, group)
+    force = getattr(args, "force", False)
+    expected_remote = _check_group_vogsphere_overwrite(group, url, args.branch, target, args.project, force)
     if args.dry_run:
-        remote_head(group, url, args.branch)
         say("Dry run successful: group history {} selected; nothing pushed or changed.".format(target), "success")
         return
     push_group_and_parent(root, group, True)
@@ -58,6 +78,8 @@ def command_group_deploy(args: argparse.Namespace, root: Path) -> None:
         raise ToolError("Group and parent pushes succeeded, but local state changed during push; Vogsphere was not updated. Review before retrying.")
     try:
         safe_destination(root, url, group)
+        if not force and remote_head(group, url, args.branch) != expected_remote:
+            raise ToolError("Vogsphere branch {!r} changed during push; Vogsphere was not updated. Re-run after inspecting remote changes (or use '--force').".format(args.branch))
         git(["push", "--force", "--", url, "{}:refs/heads/{}".format(target, args.branch)], group)
     except ToolError as exc:
         raise ToolError("Group and main repo pushes succeeded, but Vogsphere deployment failed. Fix the destination/access problem and retry deploy.\n{}".format(exc))

@@ -8,7 +8,7 @@ import tempfile
 
 from .config import check_url, configured_url, load_config, validate_project
 from .git import git, is_ancestor, merge_base, preflight_repository, remote_head, split_project
-from .groups import check_layout, group_repository, registered_groups, safe_destination
+from .groups import check_layout, group_repository, registered_groups, safe_destination, sync_group
 from .output import ToolError, say
 
 
@@ -159,10 +159,17 @@ def command_group_pull(args: argparse.Namespace, root: Path) -> None:
 def command_pull(args: argparse.Namespace, root: Path) -> None:
     """Pull a project from its configured remote URL into its project folder."""
     validate_project(args.project)
+    groups = registered_groups(root)
+    if getattr(args, "upstream", False):
+        if args.project not in groups:
+            raise ToolError("--upstream is only supported for registered group repositories.")
+        if args.force or args.dry_run:
+            raise ToolError("--upstream cannot be combined with --force or --dry-run; use 'vogsync group sync {}'.".format(args.project))
+        sync_group(root, args.project, no_pin=False, push=False)
+        return
     if not args.branch or args.branch.startswith("-"):
         raise ToolError("Invalid target branch: {!r}".format(args.branch))
     git(["check-ref-format", "refs/heads/" + args.branch], root)
-    groups = registered_groups(root)
     if args.project in groups:
         command_group_pull(args, root)
         return

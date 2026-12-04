@@ -1,5 +1,6 @@
 """Layout resolution, registered group submodules, and parent pinning."""
 
+import argparse
 import os
 from pathlib import Path
 import re
@@ -332,3 +333,167 @@ def push_group_and_parent(root: Path, group: Path, pin: bool) -> None:
     except ToolError as exc:
         raise ToolError("Group push succeeded, but parent push failed; Vogsphere was not updated. Local commits retained. Review and retry the parent push.\n{}".format(exc))
     say("Main repo pushed to {}.".format(upstream(root)), "success")
+
+
+def _submodule_configured_branch(root: Path, project: str) -> Optional[str]:
+    modules = root / ".gitmodules"
+    if not modules.is_file():
+        return None
+    data = git(["config", "--null", "--file", str(modules), "--list"], root).stdout
+    sections: Dict[str, Dict[str, str]] = {}
+    for item in data.split("\0"):
+        if not item:
+            continue
+        key, _, value = item.partition("\n")
+        match = re.fullmatch(r"submodule\.(.+)\.([^.]+)", key)
+        if match and match[2] in ("path", "branch"):
+            sections.setdefault(match[1], {})[match[2]] = value
+    for section in sections.values():
+        if section.get("path") == project:
+            return section.get("branch")
+    return None
+
+
+def select_group_branch(root: Path, group: Path, branch: Optional[str] = None) -> str:
+    """Ensure the group checkout is on a local tracking branch rather than detached HEAD."""
+    if branch is not None:
+        if not branch or branch.startswith("-"):
+            raise ToolError("Invalid target branch: {!r}".format(branch))
+        git(["check-ref-format", "refs/heads/" + branch], group)
+    current = current_branch(group)
+    if current is not None and (branch is None or current == branch):
+        return current
+    target = branch
+    if not target:
+        target = _submodule_configured_branch(root, group.name)
+    if not target:
+        try:
+            ref = git(["symbolic-ref", "--quiet", "--short", "refs/remotes/origin/HEAD"], group).stdout.strip()
+            if ref.startswith("origin/"):
+                target = ref[7:]
+        except ToolError:
+            target = None
+    if not target:
+        for candidate in ("main", "master"):
+            try:
+                git(["show-ref", "--verify", "--quiet", "refs/remotes/origin/" + candidate], group)
+                target = candidate
+                break
+            except ToolError:
+                pass
+    local_branches = [b.strip() for b in git(["branch", "--format=%(refname:short)"], group).stdout.splitlines() if b.strip()]
+    if not target and local_branches:
+        target = local_branches[0]
+    if not target:
+        for ref in git(["for-each-ref", "--format=%(refname:short)", "refs/remotes/origin/"], group).stdout.splitlines():
+            if ref != "origin/HEAD" and ref.startswith("origin/"):
+                target = ref[7:]
+                break
+    if not target:
+        raise ToolError("Could not determine a branch for group {}. Run 'git -C {} switch <branch>'.".format(group.name, group.name))
+    if target in local_branches:
+        git(["switch", target], group)
+    else:
+        try:
+            git(["show-ref", "--verify", "--quiet", "refs/remotes/origin/" + target], group)
+        except ToolError:
+            raise ToolError("Branch {!r} does not exist in group {} or origin.".format(target, group.name))
+        git(["switch", "-c", target, "--track", "origin/" + target], group)
+    return target
+
+
+def command_group_add(args: argparse.Namespace, root: Path) -> None:
+    """Register a shared collaboration repo as a top-level group submodule."""
+    if args.project == "exclude":
+        raise ToolError("'exclude' is reserved for directory exclusions.")
+    validate_project(args.project)
+    check_url(args.url)
+    if args.branch:
+        if args.branch.startswith("-"):
+            raise ToolError("Invalid target branch: {!r}".format(args.branch))
+        git(["check-ref-format", "refs/heads/" + args.branch], root)
+    groups = registered_groups(root)
+    check_layout(root, groups)
+    if args.project in groups:
+        raise ToolError("Group {!r} is already registered.".format(args.project))
+    if (root / args.project).exists():
+        raise ToolError("Path already exists: {}".format(root / args.project))
+    if destination_key(root, args.url) in repository_destinations(root):
+        raise ToolError("Group collaboration URL must not point to the main repo.")
+    preflight_repository(root, push=False, identity=True)
+    for kind in ([], ["--cached"]):
+        if git(["diff", *kind, "--name-only", "--", ".gitmodules", ":(literal)" + args.project], root).stdout.strip():
+            raise ToolError("Commit or restore existing .gitmodules or {} changes before adding a group.".format(args.project))
+    cmd = ["submodule", "add"]
+    if args.branch:
+        cmd.extend(["-b", args.branch])
+    cmd.extend(["--", args.url, args.project])
+    git(cmd, root)
+    group = root / args.project
+    selected = select_group_branch(root, group, args.branch)
+    git(["commit", "--only", "-m", "chore({}): add group repository".format(args.project), "--", ".gitmodules", ":(literal)" + args.project], root)
+    say("Added group {} (branch {}). Configure its Vogsphere remote with 'vogsync remote set {} <Vogsphere URL>'.".format(args.project, selected, args.project), "success")
+
+
+def command_group_init(args: argparse.Namespace, root: Path) -> None:
+    """Initialize a registered group submodule and select its tracking branch."""
+    validate_project(args.project)
+    if args.branch:
+        if args.branch.startswith("-"):
+            raise ToolError("Invalid target branch: {!r}".format(args.branch))
+        git(["check-ref-format", "refs/heads/" + args.branch], root)
+    groups = registered_groups(root)
+    if args.project not in groups:
+        raise ToolError("Project {!r} is not a registered group in .gitmodules.".format(args.project))
+    git(["submodule", "update", "--init", "--", args.project], root)
+    group = group_repository(root, args.project)
+    assert group is not None
+    selected = select_group_branch(root, group, args.branch)
+    head = git(["rev-parse", "HEAD"], group).stdout.strip()
+    committed_ptr, _ = pointers(root, args.project)
+    say("Initialized group {} on branch {}.".format(args.project, selected), "success")
+    if head != committed_ptr:
+        say("Group HEAD ({}) differs from parent pointer ({}); review and run 'vogsync pin {}' if appropriate.".format(head[:12], committed_ptr[:12], args.project), "warning")
+
+
+def sync_group(root: Path, project: str, no_pin: bool = False, push: bool = False) -> None:
+    """Fast-forward a group from its collaboration upstream and pin the parent."""
+    project_directory(root, project)
+    group = group_repository(root, project)
+    if group is None:
+        raise ToolError("sync requires a registered group repository.")
+    preflight_repository(group, push=False, identity=False)
+    tracking = upstream(group)
+    if git(["status", "--porcelain", "--untracked-files=all", "--ignore-submodules=none"], group).stdout.strip():
+        raise ToolError("Working tree is dirty in {}. Commit or stash explicitly before syncing.".format(group))
+    if not no_pin:
+        preflight_repository(root, push=push, identity=True)
+        preflight_pointer(root, project, git(["rev-parse", "HEAD"], group).stdout.strip(), allow_target=True)
+    before = git(["rev-parse", "HEAD"], group).stdout.strip()
+    git(["pull", "--ff-only"], group)
+    after = git(["rev-parse", "HEAD"], group).stdout.strip()
+    if after == before:
+        if not no_pin and pointers(root, project) != (after, after):
+            pin_group(root, project, expected=after)
+            if push:
+                push_upstream(root)
+                say("Main repo pushed to {}.".format(upstream(root)), "success")
+        else:
+            say("Group {} is already up to date with {}.".format(project, tracking), "success")
+        return
+    say("Updated group {} from {} ({} -> {}).".format(project, tracking, before[:12], after[:12]), "success")
+    if not no_pin:
+        pin_group(root, project, expected=after)
+        if push:
+            push_upstream(root)
+            say("Main repo pushed to {}.".format(upstream(root)), "success")
+    else:
+        say("--no-pin: group updated; parent pointer remains unrecorded. Run 'vogsync pin {}'.".format(project), "warning")
+
+
+def command_group_sync(args: argparse.Namespace, root: Path) -> None:
+    """Fast-forward the active or specified group from its collaboration upstream."""
+    project = args.project or active_project(root)
+    if not project:
+        raise ToolError("Specify a group project at the repository root.")
+    sync_group(root, project, no_pin=args.no_pin, push=args.push)
