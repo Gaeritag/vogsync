@@ -30,7 +30,24 @@ forcé. Indiquez ce fichier à votre assistant IA. Pour qu'OpenCode le découvre
 automatiquement dans votre monorepo, copiez-le sous
 `.opencode/skills/vogsync.md` dans ce monorepo.
 
-### Installation sous Linux et macOS
+### Installation via GitHub Releases (recommandé sans cloner)
+
+Téléchargez l'exécutable directement depuis la page **Releases** du dépôt :
+
+```sh
+# Linux / macOS :
+mkdir -p ~/.local/bin
+curl -fL -o ~/.local/bin/vogsync https://github.com/Gaeritag/vogsync/releases/latest/download/vogsync
+chmod +x ~/.local/bin/vogsync
+# Ou via pipx / pip depuis le dépôt ou une archive source :
+# pipx install git+https://github.com/Gaeritag/vogsync.git
+```
+
+Sous Windows, téléchargez `vogsync-windows.zip`, extrayez `vogsync.py` et
+`vogsync.bat` dans `%LOCALAPPDATA%\vogsync\bin`, puis ajoutez ce dossier au
+**PATH utilisateur**. Vérifiez l'empreinte avec `SHA256SUMS.txt`.
+
+### Installation sous Linux et macOS (depuis les sources)
 
 Depuis le répertoire contenant `install.py` et `vogsync.py` :
 
@@ -81,10 +98,10 @@ git pull --ff-only
 python3 install.py update
 ```
 
-`install.py update` remplace atomiquement `~/.local/bin/vogsync` par le `vogsync.py`
-de ce clone, après vérification de sa syntaxe Python. Il nécessite une
-installation existante et refuse les liens symboliques. Il ne lance pas de
-pull automatiquement et ne modifie pas la configuration de vos projets.
+`install.py update` vérifie la syntaxe de tous les modules de `vogsync/` puis
+remplace atomiquement `~/.local/bin/vogsync` par une archive zipapp exécutable.
+Il nécessite une installation existante et refuse les liens symboliques. Il ne
+lance pas de pull automatiquement et ne modifie pas la configuration de vos projets.
 
 Sous Windows, après `git pull --ff-only`, lancez `py -3 install.py update`
 (ou `python install.py update`) depuis ce clone.
@@ -94,6 +111,14 @@ liens et répertoires sont refusés. Chaque fichier est remplacé atomiquement,
 mais la mise à jour des deux fichiers n'est pas une transaction.
 Aucun pull n'est lancé automatiquement. Les anciennes installations restent
 compatibles ; les scripts `.sh` et `.bat` d'installation sont remplacés par `install.py`.
+
+### Publier une release (mainteneurs)
+
+1. Mettez à jour la version dans `vogsync/output.py` (`VERSION`) et `pyproject.toml`.
+2. Créez un tag annoté `vX.Y.Z` et poussez-le (`git push origin vX.Y.Z`).
+3. Le workflow `.github/workflows/release.yml` exécute les tests sur Linux, macOS
+   et Windows, construit les artefacts via `scripts/build_release.py`, vérifie
+   leurs empreintes `SHA256SUMS.txt` et publie la GitHub Release.
 
 ### Configuration pas à pas
 
@@ -247,6 +272,7 @@ La commande s'appelait auparavant `render` ; utilisez désormais `deploy`.
 ### Commandes utiles
 
 ```sh
+vogsync                              # Lancer l'assistant interactif (TUI)
 vogsync remote get libft             # Afficher l'URL Vogsphere
 vogsync remote list                  # Lister les URL configurées
 vogsync commit -m 'Fix a bug'        # Commit préfixé selon le dossier courant
@@ -254,6 +280,10 @@ vogsync commit libft -a -m 'Fix'     # Modifications suivies de libft uniquement
 vogsync commit -m 'Fix' --push       # Puis pousser vers le suivi Git
 vogsync deploy libft --branch main   # Déployer sur une autre branche distante
 vogsync deploy libft --pull           # Mettre à jour le main repo avant le split
+vogsync pull libft                    # Récupérer depuis le dépôt distant du projet
+vogsync pull libft --dry-run          # Vérifier l'accès au dépôt distant sans tirer
+vogsync pull libft --branch main      # Tirer depuis une autre branche distante
+vogsync pull libft --force            # Remplacer libft par le contenu distant (nouveau commit)
 vogsync status                       # État local, sans accès réseau
 vogsync status libft                 # État local de libft uniquement
 vogsync status --remote              # Comparer chaque projet à master distant
@@ -285,6 +315,31 @@ obligatoire. `add` prépare aussi les nouveaux fichiers et les suppressions.
 avec `--dry-run`. `status --remote` vérifie les dépôts séquentiellement, avec
 un délai SSH de 2 secondes et une limite totale de 10 secondes par interrogation.
 Il compare toujours à `master`, même si vous déployez sur une autre branche.
+
+### Récupérer un projet depuis son dépôt distant (`pull`)
+
+```sh
+vogsync pull libft                  # Récupérer depuis la branche master du projet
+vogsync pull libft --branch main    # Choisir une autre branche distante
+vogsync pull libft --dry-run        # Vérifier la branche distante sans rien modifier
+vogsync pull libft --force          # Projets ordinaires : remplacer par le contenu distant
+```
+
+Pour un projet ordinaire, `pull` récupère la branche configurée dans `.vogsync.json`
+directement dans `libft/` et crée un nouveau commit sur la branche courante du
+main repo, sans toucher aux autres modifications préparées ou non suivies du dépôt :
+
+- Si le dossier n'existe pas encore dans `HEAD`, il est créé et peuplé avec le contenu
+  distant.
+- Si l'historique distant est en avance rapide, ou s'il diverge sans conflit, le dossier
+  est mis à jour (avance rapide ou fusion à 3 voies).
+- En cas de conflit ou d'historiques sans ancêtre commun, `pull` s'arrête sans modifier
+  vos fichiers ; `--force` permet de remplacer `libft/` par les fichiers distants dans
+  un nouveau commit tout en conservant vos commits précédents dans l'historique.
+
+Pour un groupe (sous-module), `pull` met à jour le dépôt du groupe lui-même
+(avance rapide ou fusion sans conflit) et refuse `--force`. Pensez ensuite à
+pousser le groupe vers son dépôt collaboratif puis à exécuter `vogsync pin GROUPE`.
 
 ### Diagnostiquer la configuration
 
@@ -342,25 +397,29 @@ Les dépôts imbriqués non enregistrés, chemins imbriqués, liens symboliques 
 sous-modules à l'intérieur d'un groupe ne sont pas pris en charge.
 
 ```sh
-# Nouveau clone : nécessite l'accès au main repo ET aux dépôts collaboratifs.
+# Ajouter un nouveau dépôt partagé GitHub comme projet de groupe :
+vogsync group add 'git@github.com:org/push_swap.git' push_swap --branch main
+vogsync remote set push_swap 'URL_VOGSPHERE_FOURNIE_PAR_VOUS'
+
+# Nouveau clone sur un autre poste :
 git clone --recurse-submodules git@github.com:Gaeritag/42-cursus.git
 cd 42-cursus
-# Clone existant : initialisation explicite, jamais automatique par vogsync.
-git submodule update --init -- push_swap
-# L'initialisation détache souvent HEAD : choisissez la branche de collaboration.
-git -C push_swap switch main
-# Si nécessaire, créez la branche depuis origin/main :
-# git -C push_swap switch -c main --track origin/main
-# Configurez identité et suivi dans chaque dépôt si nécessaire.
-vogsync remote set push_swap 'URL_VOGSPHERE_FOURNIE_PAR_VOUS'
+# Initialiser un groupe sur un clone existant (et basculer sur sa branche) :
+vogsync group init push_swap
+# Synchroniser les commits des coéquipiers depuis GitHub et épingler le parent :
+vogsync group sync push_swap        # ou : vogsync pull push_swap --upstream
 vogsync add push_swap
 vogsync commit push_swap -m 'fix: correct sorting'
 ```
 
-Pour enregistrer un nouveau groupe, utilisez explicitement `git submodule add
-URL_COLLABORATION push_swap`, puis commitez `.gitmodules` et le gitlink dans le
-parent avant d'utiliser vogsync. Ne mettez jamais l'URL collaborative dans la
-configuration de déploiement.
+`vogsync group add URL GROUPE [--branch BRANCHE]` enregistre le sous-module,
+sélectionne une branche de suivi locale et crée le commit d'enregistrement dans le
+parent sans toucher à vos autres modifications en cours. `vogsync group init GROUPE`
+initialise le sous-module et sort automatiquement du mode `HEAD` détaché.
+`vogsync group sync [GROUPE] [--no-pin] [--push]` (ou `vogsync pull GROUPE --upstream`)
+avance en fast-forward depuis le dépôt collaboratif GitHub et met à jour le
+pointeur parent (tandis que `vogsync pull GROUPE` sans `--upstream` tire depuis
+Vogsphere). Ne mettez jamais l'URL collaborative dans `.vogsync.json`.
 
 `add`, `diff`, `log`, `restore` et `commit` opèrent **dans le groupe** ; depuis
 son checkout (même un sous-répertoire), le contexte parent est retrouvé malgré
@@ -401,9 +460,14 @@ Le déploiement de groupe utilise **son historique directement**, sans subtree.
 Il exige le groupe initialisé et propre, `.gitmodules` propre, des branches avec suivis, et
 un pointeur parent commité (et indexé) identique au HEAD du groupe. Un HEAD de
 groupe détaché est refusé pour commit/pin/push/deploy : sélectionnez une branche.
-L'ordre réel est : push normal du groupe, push normal du parent, puis **push
-forcé uniquement vers Vogsphere**. Un échec arrête la suite et indique les
-destinations déjà poussées ; il faut les droits de push sur les trois dépôts.
+L'ordre réel est : vérification que Vogsphere ne contient pas de commits d'un
+coéquipier absents de votre branche locale, push normal du groupe, push normal
+du parent, puis **push forcé uniquement vers Vogsphere**. Si Vogsphere possède
+déjà un commit non présent dans votre `HEAD` local (par exemple poussé par un
+coéquipier), `deploy` s'arrête avant de pousser les dépôts collaboratifs ;
+synchronisez d'abord ou passez explicitement `--force` pour écraser Vogsphere.
+Un échec arrête la suite et indique les destinations déjà poussées ; il faut
+les droits de push sur les trois dépôts.
 Une URL Vogsphere correspondant au parent ou au groupe (y compris les formes
 SSH/HTTPS et réécritures courantes) est refusée ; vérifiez aussi les alias serveur.
 `deploy push_swap --dry-run` ne pousse, ne commite, n'initialise et ne modifie
@@ -473,7 +537,24 @@ the commands, configuration, and safeguards for force-push deployments. Point
 your AI assistant to this file. For automatic discovery by OpenCode in your own
 main repo, copy it there as `.opencode/skills/vogsync.md`.
 
-## Installation on Linux and macOS
+## Installation from GitHub Releases
+
+Download a pre-built zipapp from the repository's **Releases** page without cloning:
+
+```sh
+# Linux / macOS:
+mkdir -p ~/.local/bin
+curl -fL -o ~/.local/bin/vogsync https://github.com/Gaeritag/vogsync/releases/latest/download/vogsync
+chmod +x ~/.local/bin/vogsync
+# Or install via pipx / pip:
+# pipx install git+https://github.com/Gaeritag/vogsync.git
+```
+
+On Windows, download `vogsync-windows.zip`, extract `vogsync.py` and
+`vogsync.bat` into `%LOCALAPPDATA%\vogsync\bin`, and add that folder to your
+**user PATH**. Verify downloads against `SHA256SUMS.txt`.
+
+## Installation on Linux and macOS (from source)
 
 From the directory containing `install.py` and `vogsync.py`, run:
 
@@ -525,10 +606,11 @@ git pull --ff-only
 python3 install.py update
 ```
 
-`install.py update` atomically replaces `~/.local/bin/vogsync` with this checkout's
-`vogsync.py`, after checking Python syntax. An existing installation is required;
-symlinks and non-regular destinations are refused. It does not pull automatically
-or change your projects' configuration. No administrator privileges are needed.
+`install.py update` checks Python syntax across `vogsync/` and atomically
+replaces `~/.local/bin/vogsync` with a self-contained zipapp archive. An existing
+installation is required; symlinks and non-regular destinations are refused. It
+does not pull automatically or change your projects' configuration. No
+administrator privileges are needed.
 
 On Windows, run `py -3 install.py update` (or `python install.py update`)
 after `git pull --ff-only` in this checkout.
@@ -538,6 +620,14 @@ directories are refused. Each file is replaced atomically, but the two-file
 update is not a transaction. It does not pull or change project configuration.
 Existing installations remain compatible; `install.py` replaces the old `.sh`
 and `.bat` installation scripts.
+
+### Cutting a release (maintainers)
+
+1. Bump the version in `vogsync/output.py` (`VERSION`) and `pyproject.toml`.
+2. Create a matching tag (`git tag vX.Y.Z`) and push it (`git push origin vX.Y.Z`).
+3. `.github/workflows/release.yml` runs the test suite on Linux, macOS, and
+   Windows, builds deterministic artifacts with `scripts/build_release.py`, and
+   publishes the GitHub Release with `SHA256SUMS.txt`.
 
 ## Set up your main repo from scratch
 
@@ -688,6 +778,13 @@ Replace the example URL with the repository URL supplied by your school.
 
 ## Commands
 
+### Interactive mode
+
+Run `vogsync` without arguments in a terminal to open the interactive assistant.
+It inspects the repository offline, highlights the next recommended actions
+(identity, remotes, uncommitted project changes, group pinning, pushing/pulling,
+or deploying), and walks through confirmations before making changes.
+
 ### Manage remotes
 
 ```sh
@@ -783,6 +880,30 @@ to either destination. The command was previously named `render`; use `deploy` n
 overwrite its existing history. Check that the destination is correct before
 running it. The split is pushed directly by commit ID; no temporary local branch
 is created.
+
+### Pull a project from its remote URL
+
+```sh
+vogsync pull libft                  # Pull from the project's remote master branch
+vogsync pull libft --branch main    # Pull from a different remote branch
+vogsync pull libft --dry-run        # Check remote branch reachability without modifying files
+vogsync pull libft --force          # Regular projects: replace with remote contents in a new commit
+```
+
+For a regular project, `pull` fetches the branch from the project URL configured in
+`.vogsync.json` directly into `libft/` and creates a new commit in the main repo,
+leaving unrelated staged, unstaged, or untracked files untouched:
+
+- If the project does not exist in `HEAD` yet, the directory is created and populated
+  from the remote branch.
+- Fast-forward updates and non-conflicting 3-way merges update `libft/` cleanly.
+- On conflicts or unrelated histories, `pull` stops without changing local files;
+  `--force` replaces `libft/` with the remote branch's files in a new commit while
+  preserving your earlier commits in `git log`.
+
+For a group submodule, `pull` fetches and merges into the group checkout itself
+(fast-forward or clean merge only), rejects `--force`, and leaves pinning to the
+parent explicit (`vogsync pin GROUP` after reviewing and pushing the group).
 
 ### Check status
 
@@ -884,24 +1005,29 @@ old configurations remain valid. Unregistered nested repositories, nested paths,
 symlinks and submodules inside groups remain unsupported.
 
 ```sh
+# Register a shared GitHub collaboration repository as a group submodule:
+vogsync group add 'git@github.com:org/push_swap.git' push_swap --branch main
+vogsync remote set push_swap 'YOUR_SEPARATE_VOGSPHERE_URL'
+
+# Fresh clone on another computer:
 git clone --recurse-submodules git@github.com:Gaeritag/42-cursus.git
 cd 42-cursus
-# Existing clone: explicitly initialize; vogsync never initializes for you.
-git submodule update --init -- push_swap
-# Submodule initialization commonly leaves HEAD detached. Select your branch:
-git -C push_swap switch main
-# Or, if no local branch exists:
-# git -C push_swap switch -c main --track origin/main
-vogsync remote set push_swap 'YOUR_SEPARATE_VOGSPHERE_URL'
+# Existing non-recursive clone: initialize and attach a tracking branch:
+vogsync group init push_swap
+# Pull teammates' commits from the shared GitHub repo and pin the parent pointer:
+vogsync group sync push_swap        # or: vogsync pull push_swap --upstream
 vogsync add push_swap
 vogsync commit push_swap -m 'fix: correct sorting'
 ```
 
-To register a new group, explicitly run `git submodule add COLLABORATION_URL
-push_swap` and commit `.gitmodules` and the gitlink in the parent first. You need
-clone/read permission on both main and collaboration repositories, effective Git
-identity in both, and configured branch upstreams for publishing. Do not infer a
-Vogsphere URL from `.gitmodules` or store collaboration URLs in `.vogsync.json`.
+`vogsync group add URL GROUP [--branch BRANCH]` runs `git submodule add`, checks
+out a local tracking branch, and commits only `.gitmodules` and the gitlink in
+the parent. `vogsync group init GROUP` initializes the submodule and selects its
+tracking branch instead of leaving HEAD detached. `vogsync group sync [GROUP]
+[--no-pin] [--push]` (or `vogsync pull GROUP --upstream`) fast-forwards from the
+collaboration upstream and pins the parent pointer (whereas `vogsync pull GROUP`
+without `--upstream` pulls from Vogsphere). Never store collaboration URLs in
+`.vogsync.json`.
 
 `add`, `diff`, `log`, `restore` and `commit` route to the group repository.
 Invoking inside its checkout (including subdirectories) resolves back to the
@@ -960,11 +1086,15 @@ Group `deploy` requires the group initialized and clean, `.gitmodules` clean, br
 upstreams, and committed/index parent pointers matching group HEAD. It deploys
 the group's **committed history directly**, not a subtree split:
 
-1. Normal push to the group's collaboration upstream.
-2. Normal push to the main repo upstream.
-3. **Force-push only** the selected group commit to the explicitly configured
+1. Verify that the target Vogsphere branch has no commits missing from the local group branch (unless `--force` is passed).
+2. Normal push to the group's collaboration upstream.
+3. Normal push to the main repo upstream.
+4. **Force-push only** the selected group commit to the explicitly configured
    Vogsphere destination/branch (`master` by default).
 
+If Vogsphere already has commits not reachable from your local group HEAD (for
+example, pushed by a teammate), `deploy` (and `--dry-run`) stops before pushing
+either collaboration repository; pull/sync first or pass `--force` explicitly.
 You need push permissions on all three destinations. Each failure stops the
 remaining pushes and reports the destinations already published; fix the cause
 and retry, without automatic rollback. Destinations matching either collaboration
