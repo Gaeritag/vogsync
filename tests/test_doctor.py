@@ -12,7 +12,7 @@ import unittest
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-import vogsync
+from vogsync import cli, commands, config, doctor as doctor_mod, output as out_mod
 
 
 class DoctorTests(unittest.TestCase):
@@ -39,7 +39,7 @@ class DoctorTests(unittest.TestCase):
         self.destination = self.base / "libft.git"
         subprocess.run(["git", "init", "--bare", str(self.destination)], check=True, capture_output=True)
         self.configure({"libft": str(self.destination)})
-        self.git("add", vogsync.CONFIG_FILE_NAME)
+        self.git("add", out_mod.CONFIG_FILE_NAME)
         self.git("commit", "-m", "Track project configuration")
 
     def git(self, *args):
@@ -47,18 +47,18 @@ class DoctorTests(unittest.TestCase):
                               capture_output=True, text=True).stdout
 
     def configure(self, config):
-        path = self.root / vogsync.CONFIG_FILE_NAME
+        path = self.root / out_mod.CONFIG_FILE_NAME
         path.write_text(json.dumps(config))
         path.chmod(0o600)
 
     def diagnose(self, remote=False, branch="master"):
         output = io.StringIO()
         with contextlib.redirect_stdout(output):
-            healthy = vogsync.command_doctor(self.root, remote, branch)
+            healthy = doctor_mod.command_doctor(self.root, remote, branch)
         return healthy, output.getvalue()
 
     def test_healthy_repository_and_no_network_by_default(self):
-        with patch.object(vogsync, "remote_head", side_effect=AssertionError("Network used")):
+        with patch.object(doctor_mod, "remote_head", side_effect=AssertionError("Network used")):
             healthy, output = self.diagnose()
         self.assertTrue(healthy, output)
         self.assertIn("0 error(s)", output)
@@ -79,7 +79,7 @@ class DoctorTests(unittest.TestCase):
         self.assertFalse(healthy)
         self.assertIn("existing, non-symlink directory", output)
         self.assertIn("Diagnosis:", output)
-        (self.root / vogsync.CONFIG_FILE_NAME).write_text("{bad json")
+        (self.root / out_mod.CONFIG_FILE_NAME).write_text("{bad json")
         healthy, output = self.diagnose()
         self.assertFalse(healthy)
         self.assertIn("Could not read", output)
@@ -147,10 +147,10 @@ class DoctorTests(unittest.TestCase):
                 self.skipTest("Windows symlinks require Developer Mode or elevated privileges")
             raise
         self.configure({"alias": str(self.destination)})
-        config = self.root / vogsync.CONFIG_FILE_NAME
+        config_path = self.root / out_mod.CONFIG_FILE_NAME
         saved = self.base / "config.json"
-        config.rename(saved)
-        config.symlink_to(saved)
+        config_path.rename(saved)
+        config_path.symlink_to(saved)
         healthy, output = self.diagnose()
         self.assertFalse(healthy)
         self.assertIn(".vogsync.json is a symlink", output)
@@ -177,18 +177,18 @@ class DoctorTests(unittest.TestCase):
         self.assertNotIn("is not ignored", output)
 
     def test_config_permissions(self):
-        (self.root / vogsync.CONFIG_FILE_NAME).chmod(0o644)
-        healthy, output = self.diagnose()
-        self.assertTrue(healthy, output)
-        self.assertNotIn("is not ignored", output)
-        self.assertNotIn("chmod 600", output)
-        self.git("rm", "--cached", vogsync.CONFIG_FILE_NAME)
-        healthy, output = self.diagnose()
-        self.assertTrue(healthy, output)
+        (self.root / out_mod.CONFIG_FILE_NAME).chmod(0o644)
+        healthy, output_text = self.diagnose()
+        self.assertTrue(healthy, output_text)
+        self.assertNotIn("is not ignored", output_text)
+        self.assertNotIn("chmod 600", output_text)
+        self.git("rm", "--cached", out_mod.CONFIG_FILE_NAME)
+        healthy, output_text = self.diagnose()
+        self.assertTrue(healthy, output_text)
         if os.name == "nt":
-            self.assertNotIn("chmod 600", output)
+            self.assertNotIn("chmod 600", output_text)
         else:
-            self.assertIn("chmod 600", output)
+            self.assertIn("chmod 600", output_text)
 
     def test_duplicate_destinations(self):
         (self.root / "ft_printf").mkdir()
@@ -256,12 +256,12 @@ class DoctorTests(unittest.TestCase):
         self.assertIn("other: excluded from project diagnosis", output)
         self.assertNotIn("other: no project Vogsphere URL", output)
         self.assertNotIn("other: committed project tree", output)
-        args = vogsync.build_parser().parse_args(["remote", "set", "libft", str(self.destination)])
+        args = cli.build_parser().parse_args(["remote", "set", "libft", str(self.destination)])
         with contextlib.redirect_stdout(io.StringIO()):
-            vogsync.command_remote(args, self.root)
-        settings = json.loads((self.root / vogsync.CONFIG_FILE_NAME).read_text())
+            commands.command_remote(args, self.root)
+        settings = json.loads((self.root / out_mod.CONFIG_FILE_NAME).read_text())
         self.assertEqual(settings["exclude"], ["other"])
-        self.assertEqual(vogsync.load_config(self.root), {"libft": str(self.destination)})
+        self.assertEqual(config.load_config(self.root), {"libft": str(self.destination)})
 
     def test_invalid_exclusions(self):
         for excluded in ("other", [1], ["../other"], [".git"], ["libft"]):
@@ -273,12 +273,12 @@ class DoctorTests(unittest.TestCase):
 
     def test_remote_set_rejects_excluded_and_reserved_projects(self):
         self.configure({"exclude": ["libft"]})
-        before = (self.root / vogsync.CONFIG_FILE_NAME).read_bytes()
+        before = (self.root / out_mod.CONFIG_FILE_NAME).read_bytes()
         for project in ("libft", "exclude"):
-            args = vogsync.build_parser().parse_args(["remote", "set", project, str(self.destination)])
-            with self.assertRaises(vogsync.ToolError):
-                vogsync.command_remote(args, self.root)
-        self.assertEqual(before, (self.root / vogsync.CONFIG_FILE_NAME).read_bytes())
+            args = cli.build_parser().parse_args(["remote", "set", project, str(self.destination)])
+            with self.assertRaises(out_mod.ToolError):
+                commands.command_remote(args, self.root)
+        self.assertEqual(before, (self.root / out_mod.CONFIG_FILE_NAME).read_bytes())
 
     def test_ignored_directory_is_not_discovered(self):
         (self.root / "build").mkdir()
@@ -306,22 +306,22 @@ class DoctorTests(unittest.TestCase):
         self.assertIn("branch submission exists", output)
 
     def test_remote_failure_does_not_hide_other_checks(self):
-        with patch.object(vogsync, "remote_head", side_effect=vogsync.ToolError("Remote check timed out")):
+        with patch.object(doctor_mod, "remote_head", side_effect=out_mod.ToolError("Remote check timed out")):
             healthy, output = self.diagnose(remote=True)
         self.assertFalse(healthy)
         self.assertIn("Remote check timed out", output)
         self.assertIn("Diagnosis:", output)
 
     def test_fsck_failure_does_not_hide_config_errors(self):
-        original = vogsync.git
+        original = doctor_mod.git
 
         def fail_fsck(args, root=None):
             if "fsck" in args:
-                raise vogsync.ToolError("Corrupt object")
+                raise out_mod.ToolError("Corrupt object")
             return original(args, root)
 
         self.configure({"missing": str(self.destination)})
-        with patch.object(vogsync, "git", side_effect=fail_fsck):
+        with patch.object(doctor_mod, "git", side_effect=fail_fsck):
             healthy, output = self.diagnose()
         self.assertFalse(healthy)
         self.assertIn("Corrupt object", output)
@@ -337,7 +337,7 @@ class DoctorTests(unittest.TestCase):
         self.assertIn("No nested Git repositories", output)
 
     def test_cli_exit_codes_and_subdirectory(self):
-        script = str(Path(vogsync.__file__).resolve())
+        script = str(Path(__file__).resolve().parents[1] / "vogsync.py")
         command = [sys.executable, script, "doctor"]
         result = subprocess.run(command, cwd=self.root / "libft", capture_output=True, text=True)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)

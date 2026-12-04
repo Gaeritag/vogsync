@@ -12,7 +12,7 @@ import unittest
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-import vogsync
+from vogsync import cli, deploy as deploy_mod, git as git_mod, output
 
 
 class DeployTests(unittest.TestCase):
@@ -59,25 +59,25 @@ class DeployTests(unittest.TestCase):
         (self.root / ".vogsync.json").write_text(json.dumps({"libft": str(destination)}))
 
     def deploy(self, *options):
-        args = vogsync.build_parser().parse_args(["deploy", "libft", *options])
+        args = cli.build_parser().parse_args(["deploy", "libft", *options])
         output = io.StringIO()
         with contextlib.redirect_stdout(output):
-            vogsync.command_deploy(args, self.root)
+            deploy_mod.command_deploy(args, self.root)
         return output.getvalue()
 
     def assert_not_deployed(self):
         self.assertEqual(self.git("ls-remote", str(self.vogsphere), "refs/heads/master"), "")
 
     def test_deploy_pushes_whole_monorepo_then_project(self):
-        original = vogsync.git
+        original = git_mod.git
         pushes = []
 
-        def record(args, root=None):
+        def record(args, root=None, **kwargs):
             if args[0] == "push":
                 pushes.append(args)
-            return original(args, root)
+            return original(args, root, **kwargs)
 
-        with patch.object(vogsync, "git", side_effect=record):
+        with patch.object(deploy_mod, "git", side_effect=record), patch.object(git_mod, "git", side_effect=record):
             output = self.deploy()
         self.assertEqual(pushes[0], ["push", "--", "origin", "HEAD:refs/heads/main"])
         self.assertEqual(pushes[1][:4], ["push", "--force", "--", str(self.vogsphere)])
@@ -93,7 +93,7 @@ class DeployTests(unittest.TestCase):
         self.assert_not_deployed()
 
     def test_cli_deploy_and_removed_command_name(self):
-        command = [sys.executable, str(Path(vogsync.__file__).resolve())]
+        command = [sys.executable, str(Path(__file__).resolve().parents[1] / "vogsync.py")]
         result = subprocess.run(command + ["deploy", "libft", "--dry-run"], cwd=self.root,
                                 capture_output=True, text=True)
         self.assertEqual(result.returncode, 0, result.stderr)
@@ -107,13 +107,13 @@ class DeployTests(unittest.TestCase):
 
     def test_missing_upstream_stops_before_deployment(self):
         self.git("branch", "--unset-upstream")
-        with self.assertRaisesRegex(vogsync.ToolError, "no upstream"):
+        with self.assertRaisesRegex(output.ToolError, "no upstream"):
             self.deploy()
         self.assert_not_deployed()
 
     def test_detached_head_stops_before_deployment(self):
         self.git("checkout", "--detach")
-        with self.assertRaisesRegex(vogsync.ToolError, "detached"):
+        with self.assertRaisesRegex(output.ToolError, "detached"):
             self.deploy()
         self.assert_not_deployed()
 
@@ -128,7 +128,7 @@ class DeployTests(unittest.TestCase):
         self.git("commit", "-m", "Independent change", root=other)
         self.git("push", root=other)
         remote_head = self.git("rev-parse", "HEAD", root=other)
-        with self.assertRaisesRegex(vogsync.ToolError, "Main repo push failed; Vogsphere was not updated"):
+        with self.assertRaisesRegex(output.ToolError, "Main repo push failed; Vogsphere was not updated"):
             self.deploy()
         self.assertEqual(self.git("rev-parse", "main", root=self.github), remote_head)
         self.assert_not_deployed()
@@ -137,7 +137,7 @@ class DeployTests(unittest.TestCase):
         self.configure(self.base / "missing-vogsphere.git")
         self.git("add", ".vogsync.json")
         self.git("commit", "-m", "Change project destination")
-        with self.assertRaisesRegex(vogsync.ToolError, "Main repo push succeeded, but Vogsphere deployment failed"):
+        with self.assertRaisesRegex(output.ToolError, "Main repo push succeeded, but Vogsphere deployment failed"):
             self.deploy()
         self.assertEqual(self.git("rev-parse", "main", root=self.github), self.git("rev-parse", "HEAD"))
 
@@ -151,7 +151,7 @@ class DeployTests(unittest.TestCase):
 
     def test_dirty_tree_stops_both_pushes(self):
         (self.root / "libft" / "code.c").write_text("not committed\n")
-        with self.assertRaisesRegex(vogsync.ToolError, "dirty"):
+        with self.assertRaisesRegex(output.ToolError, "dirty"):
             self.deploy()
         self.assertEqual(self.git("rev-parse", "main", root=self.github), self.initial)
         self.assert_not_deployed()
@@ -159,10 +159,10 @@ class DeployTests(unittest.TestCase):
     def test_untracked_or_staged_file_in_target_project_stops_deploy(self):
         untracked = self.root / "libft" / "new.c"
         untracked.write_text("not tracked\n")
-        with self.assertRaisesRegex(vogsync.ToolError, "dirty"):
+        with self.assertRaisesRegex(output.ToolError, "dirty"):
             self.deploy("--dry-run")
         self.git("add", "libft/new.c")
-        with self.assertRaisesRegex(vogsync.ToolError, "dirty"):
+        with self.assertRaisesRegex(output.ToolError, "dirty"):
             self.deploy("--dry-run")
         self.assert_not_deployed()
 
@@ -185,7 +185,7 @@ class DeployTests(unittest.TestCase):
         merge_head = self.root / ".git" / "MERGE_HEAD"
         merge_head.write_text(self.git("rev-parse", "HEAD") + "\n")
         try:
-            with self.assertRaisesRegex(vogsync.ToolError, "operation in progress"):
+            with self.assertRaisesRegex(output.ToolError, "operation in progress"):
                 self.deploy("--dry-run")
         finally:
             merge_head.unlink()

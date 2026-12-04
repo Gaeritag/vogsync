@@ -10,7 +10,7 @@ import unittest
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-import vogsync
+from vogsync import config, output
 
 
 class WindowsInstallTests(unittest.TestCase):
@@ -21,8 +21,9 @@ class WindowsInstallTests(unittest.TestCase):
         self.checkout = self.base / "source with spaces"
         self.checkout.mkdir()
         project = Path(__file__).resolve().parents[1]
-        for name in ("install.py", "vogsync.py"):
-            shutil.copy2(project / name, self.checkout / name)
+        shutil.copy2(project / "install.py", self.checkout / "install.py")
+        shutil.copytree(project / "vogsync", self.checkout / "vogsync",
+                        ignore=shutil.ignore_patterns("__pycache__"))
         self.local = self.base / "local app data"
         self.bin = self.local / "vogsync" / "bin"
         self.env = dict(os.environ, LOCALAPPDATA=str(self.local))
@@ -37,13 +38,21 @@ class WindowsInstallTests(unittest.TestCase):
     def test_install_then_update(self):
         result = self.run_installer()
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual((self.bin / "vogsync.py").read_bytes(), (self.checkout / "vogsync.py").read_bytes())
         self.assertIn('"%~dp0vogsync.py" %*', (self.bin / "vogsync.bat").read_text())
-        with (self.checkout / "vogsync.py").open("a") as handle:
-            handle.write("\n# updated\n")
+        version = subprocess.run([sys.executable, str(self.bin / "vogsync.py"), "--version"],
+                                 env=self.env, capture_output=True, text=True)
+        self.assertEqual(version.returncode, 0, version.stderr)
+        self.assertIn("vogsync", version.stdout)
+        with (self.checkout / "vogsync" / "output.py").open("r+", encoding="utf-8") as handle:
+            text = handle.read().replace('VERSION = "1.0.0"', 'VERSION = "9.9.9"')
+            handle.seek(0)
+            handle.write(text)
+            handle.truncate()
         result = self.run_installer("update")
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertTrue((self.bin / "vogsync.py").read_text().endswith("# updated\n"))
+        version = subprocess.run([sys.executable, str(self.bin / "vogsync.py"), "--version"],
+                                 env=self.env, capture_output=True, text=True)
+        self.assertIn("9.9.9", version.stdout)
         self.assertEqual(list(self.bin.glob(".vogsync-update-*")), [])
 
     def test_install_refuses_existing_file_without_partial_install(self):
@@ -61,12 +70,12 @@ class WindowsInstallTests(unittest.TestCase):
     def test_invalid_source_preserves_installation(self):
         self.assertEqual(self.run_installer().returncode, 0)
         before = {p.name: p.read_bytes() for p in self.bin.iterdir()}
-        (self.checkout / "vogsync.py").write_text("invalid python syntax\n")
+        (self.checkout / "vogsync" / "cli.py").write_text("invalid python syntax\n")
         self.assertEqual(self.run_installer("update").returncode, 1)
         self.assertEqual(before, {p.name: p.read_bytes() for p in self.bin.iterdir()})
 
     def test_missing_source_and_localappdata(self):
-        (self.checkout / "vogsync.py").unlink()
+        shutil.rmtree(self.checkout / "vogsync")
         self.assertEqual(self.run_installer().returncode, 1)
         self.env["LOCALAPPDATA"] = ""
         self.assertIn("LOCALAPPDATA is not set", self.run_installer().stderr)
@@ -117,8 +126,8 @@ class WindowsInstallTests(unittest.TestCase):
 
 class WindowsPathTests(unittest.TestCase):
     def key(self, url):
-        with patch.object(vogsync, "git", return_value=subprocess.CompletedProcess([], 0, url + "\n")):
-            return vogsync.destination_key(Path.cwd(), url)
+        with patch.object(config, "git", return_value=subprocess.CompletedProcess([], 0, url + "\n")):
+            return config.destination_key(Path.cwd(), url)
 
     def test_drive_paths_are_not_ssh_hosts(self):
         self.assertEqual(self.key("C:/Users/Student/repo.git"), self.key(r"c:\users\student\repo.git"))
@@ -128,8 +137,8 @@ class WindowsPathTests(unittest.TestCase):
         self.assertEqual(self.key("file://server/share/my%20repo.git"), self.key(r"\\server\share\my repo.git"))
 
     def test_drive_relative_project_rejected(self):
-        with self.assertRaises(vogsync.ToolError):
-            vogsync.validate_project("C:libft")
+        with self.assertRaises(output.ToolError):
+            config.validate_project("C:libft")
 
 
 if __name__ == "__main__":

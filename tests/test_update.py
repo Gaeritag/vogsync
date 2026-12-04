@@ -17,8 +17,9 @@ class UpdateTests(unittest.TestCase):
         self.checkout = self.base / "source with spaces"
         self.checkout.mkdir()
         project = Path(__file__).resolve().parents[1]
-        for name in ("install.py", "vogsync.py"):
-            shutil.copy2(project / name, self.checkout / name)
+        shutil.copy2(project / "install.py", self.checkout / "install.py")
+        shutil.copytree(project / "vogsync", self.checkout / "vogsync",
+                        ignore=shutil.ignore_patterns("__pycache__"))
         self.home = self.base / "home with spaces"
         self.destination = self.home / ("vogsync" if os.name == "nt" else ".local") / "bin" / ("vogsync.py" if os.name == "nt" else "vogsync")
         self.destination.parent.mkdir(parents=True)
@@ -35,20 +36,23 @@ class UpdateTests(unittest.TestCase):
     def test_update_from_another_directory(self):
         result = self.run_update()
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(self.destination.read_bytes(), (self.checkout / "vogsync.py").read_bytes())
         if os.name != "nt":
             self.assertEqual(self.destination.stat().st_mode & 0o777, 0o755)
+            version = subprocess.run([str(self.destination), "--version"], env=self.env,
+                                     capture_output=True, text=True)
+            self.assertEqual(version.returncode, 0, version.stderr)
+            self.assertIn("vogsync", version.stdout)
         self.assertEqual(list(self.destination.parent.glob(".vogsync-update-*")), [])
 
     def test_invalid_source_preserves_installation_and_cleans_up(self):
-        (self.checkout / "vogsync.py").write_text("def invalid syntax\n")
+        (self.checkout / "vogsync" / "cli.py").write_text("def invalid syntax\n")
         result = self.run_update()
         self.assertNotEqual(result.returncode, 0)
         self.assertEqual(self.destination.read_text(), "old executable\n")
         self.assertEqual(list(self.destination.parent.glob(".vogsync-update-*")), [])
 
     def test_missing_source_preserves_installation(self):
-        (self.checkout / "vogsync.py").unlink()
+        shutil.rmtree(self.checkout / "vogsync")
         self.assertEqual(self.run_update().returncode, 1)
         self.assertEqual(self.destination.read_text(), "old executable\n")
 
@@ -99,10 +103,16 @@ class UpdateTests(unittest.TestCase):
                                     capture_output=True, text=True)
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertIn("vogsync", result.stdout)
-        with (self.checkout / "vogsync.py").open("a") as handle:
-            handle.write("\n# Updated source\n")
+        with (self.checkout / "vogsync" / "output.py").open("r+", encoding="utf-8") as handle:
+            text = handle.read().replace('VERSION = "1.0.0"', 'VERSION = "9.9.9"')
+            handle.seek(0)
+            handle.write(text)
+            handle.truncate()
         self.assertEqual(self.run_update().returncode, 0)
-        self.assertTrue(self.destination.read_text().endswith("# Updated source\n"))
+        if os.name != "nt":
+            result = subprocess.run([str(self.destination), "--version"], env=self.env,
+                                    capture_output=True, text=True)
+            self.assertIn("9.9.9", result.stdout)
 
     def test_install_refuses_existing_files(self):
         result = subprocess.run([sys.executable, str(self.checkout / "install.py"), "install"],

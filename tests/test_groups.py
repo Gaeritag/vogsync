@@ -12,7 +12,7 @@ import unittest
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-import vogsync
+from vogsync import cli, commands, config, deploy as deploy_mod, doctor as doctor_mod, git as git_mod, groups
 
 
 class GroupTests(unittest.TestCase):
@@ -72,7 +72,7 @@ class GroupTests(unittest.TestCase):
         (self.root / ".vogsync.json").write_text(json.dumps({"push_swap": str(destination), "exclude": ["other"]}))
 
     def run_cli(self, *args, cwd=None):
-        return subprocess.run([sys.executable, str(Path(vogsync.__file__).resolve()), *args],
+        return subprocess.run([sys.executable, str(Path(__file__).resolve().parents[1] / "vogsync.py"), *args],
                               cwd=cwd or self.root, capture_output=True, text=True)
 
     def ok(self, *args, cwd=None):
@@ -114,7 +114,7 @@ class GroupTests(unittest.TestCase):
         self.assertEqual(self.git("show", "-s", "--format=%s", root=self.group), "fix: sorting")
         self.assertEqual(self.git("show", "-s", "--format=%s"), "chore(push_swap): update group repository revision")
         self.assertEqual(self.git("diff-tree", "--no-commit-id", "--name-only", "-r", "HEAD"), "push_swap")
-        self.assertEqual(vogsync.pointers(self.root, "push_swap"), (self.sha(self.group),) * 2)
+        self.assertEqual(groups.pointers(self.root, "push_swap"), (self.sha(self.group),) * 2)
         self.assertEqual(self.git("rev-parse", "main", root=self.collaboration), self.initial_group)
         self.assertEqual(self.git("rev-parse", "main", root=self.parent_remote), self.initial_parent)
 
@@ -153,7 +153,7 @@ class GroupTests(unittest.TestCase):
         staged = self.sha(second)
         self.change(staged=True)
         self.commit()
-        self.assertEqual(vogsync.pointers(self.root, "second"), (self.initial_group, staged))
+        self.assertEqual(groups.pointers(self.root, "second"), (self.initial_group, staged))
         self.assertEqual(self.git("diff-tree", "--no-commit-id", "--name-only", "-r", "HEAD"), "push_swap")
 
     def test_all_excludes_untracked_group_files(self):
@@ -178,7 +178,7 @@ class GroupTests(unittest.TestCase):
         self.ok("add", cwd=sub)
         self.assertIn("src/new.c", self.ok("diff", "--cached", cwd=sub))
         self.ok("commit", "-m", "feat: source", cwd=sub)
-        self.assertEqual(vogsync.pointers(self.root, "push_swap")[0], self.sha(self.group))
+        self.assertEqual(groups.pointers(self.root, "push_swap")[0], self.sha(self.group))
         self.assertIn("feat: source", self.ok("log", cwd=sub))
         output = self.ok("status", cwd=sub)
         self.assertIn(str(self.root), output)
@@ -202,7 +202,7 @@ class GroupTests(unittest.TestCase):
         self.change(staged=True)
         self.commit("--no-pin")
         self.assertEqual(self.sha(self.root), self.initial_parent)
-        self.assertEqual(vogsync.pointers(self.root, "push_swap"), (self.initial_group,) * 2)
+        self.assertEqual(groups.pointers(self.root, "push_swap"), (self.initial_group,) * 2)
         self.assertIn("unpublished", self.ok("pin", "push_swap"))
         recorded = self.sha(self.root)
         self.assertIn("nothing to pin", self.ok("pin", "push_swap"))
@@ -218,7 +218,7 @@ class GroupTests(unittest.TestCase):
         self.fails("commit", "push_swap", "-m", "fix", text="already-staged")
         self.assertEqual(self.sha(self.group), old)
         self.ok("pin", "push_swap")
-        self.assertEqual(vogsync.pointers(self.root, "push_swap"), (old,) * 2)
+        self.assertEqual(groups.pointers(self.root, "push_swap"), (old,) * 2)
 
     def test_pin_rejects_other_staged_pointer(self):
         self.local_group_commit()
@@ -241,7 +241,7 @@ class GroupTests(unittest.TestCase):
         self.fails("commit", "push_swap", "-m", "fix", text="vogsync pin push_swap")
         self.assertNotEqual(self.sha(self.group), self.initial_group)
         self.assertEqual(self.sha(self.root), self.initial_parent)
-        self.assertEqual(vogsync.pointers(self.root, "push_swap"), (self.initial_group,) * 2)
+        self.assertEqual(groups.pointers(self.root, "push_swap"), (self.initial_group,) * 2)
         hook.unlink()
         self.ok("pin", "push_swap")
 
@@ -278,7 +278,7 @@ class GroupTests(unittest.TestCase):
         self.change(staged=True)
         self.hook(self.root, "post-commit", "exit 1")
         self.fails("commit", "push_swap", "-m", "fix", text="post-commit hook failed")
-        self.assertEqual(vogsync.pointers(self.root, "push_swap"), (self.sha(self.group),) * 2)
+        self.assertEqual(groups.pointers(self.root, "push_swap"), (self.sha(self.group),) * 2)
 
     def test_preflight_missing_identity_in_either_repository(self):
         self.change(staged=True)
@@ -340,7 +340,7 @@ class GroupTests(unittest.TestCase):
         self.hook(self.root, "pre-commit", 'tree=$(git rev-parse HEAD^{tree}); other=$(echo concurrent | git commit-tree "$tree" -p HEAD); git update-ref refs/heads/main "$other"')
         self.fails("commit", "push_swap", "-m", "fix", text="cannot lock ref")
         self.assertEqual(self.git("show", "-s", "--format=%s"), "concurrent")
-        self.assertEqual(vogsync.pointers(self.root, "push_swap"), (self.initial_group,) * 2)
+        self.assertEqual(groups.pointers(self.root, "push_swap"), (self.initial_group,) * 2)
 
     def test_parent_hook_replacing_index_lock_is_not_overwritten_or_deleted(self):
         self.change(staged=True)
@@ -388,7 +388,7 @@ class GroupTests(unittest.TestCase):
             self.identity(repository)
         (group / "code.c").write_text("cloned change\n")
         self.ok("commit", "-a", "-m", "fix: cloned", cwd=group)
-        self.assertEqual(vogsync.pointers(clone, "push_swap"), (self.sha(group),) * 2)
+        self.assertEqual(groups.pointers(clone, "push_swap"), (self.sha(group),) * 2)
 
     def test_group_dry_run_does_not_require_commit_identity(self):
         for repository in (self.root, self.group):
@@ -469,9 +469,9 @@ class GroupTests(unittest.TestCase):
             return {str(path): path.read_bytes() for path in self.root.rglob("*") if path.is_file()}
         before = snapshot()
         output = io.StringIO()
-        with patch.object(vogsync, "remote_head", side_effect=AssertionError("network")), contextlib.redirect_stdout(output):
-            self.assertTrue(vogsync.command_doctor(self.root, False, "master"))
-            vogsync.command_status(self.root, False, "push_swap")
+        with patch.object(doctor_mod, "remote_head", side_effect=AssertionError("network")), contextlib.redirect_stdout(output):
+            self.assertTrue(doctor_mod.command_doctor(self.root, False, "master"))
+            commands.command_status(self.root, False, "push_swap")
         self.assertEqual(before, snapshot())
         self.assertIn("Parent index pointer", output.getvalue())
         self.assertIn("Upstream", output.getvalue())
@@ -498,12 +498,12 @@ class GroupTests(unittest.TestCase):
         self.ok("commit", "regular", "-m", "index")
         self.assertEqual(self.git("show", "HEAD:code.c"), "unrelated")
         self.ok("remote", "set", "push_swap", str(self.destination))
-        self.assertEqual(vogsync.load_settings(self.root)[1], ["other"])
+        self.assertEqual(config.load_settings(self.root)[1], ["other"])
 
     def test_push_order_and_no_force_to_collaboration(self):
         self.change(staged=True)
-        args = vogsync.build_parser().parse_args(["commit", "push_swap", "-m", "fix", "--push"])
-        original = vogsync.git
+        args = cli.build_parser().parse_args(["commit", "push_swap", "-m", "fix", "--push"])
+        original = git_mod.git
         pushes = []
 
         def record(arguments, root=None, **kwargs):
@@ -511,8 +511,8 @@ class GroupTests(unittest.TestCase):
                 pushes.append((root, arguments))
             return original(arguments, root, **kwargs)
 
-        with patch.object(vogsync, "git", side_effect=record), contextlib.redirect_stdout(io.StringIO()):
-            vogsync.command_commit(args, self.root)
+        with patch.object(git_mod, "git", side_effect=record), contextlib.redirect_stdout(io.StringIO()):
+            commands.command_commit(args, self.root)
         self.assertEqual([root for root, _ in pushes], [self.group, self.root])
         self.assertTrue(all(arguments == ["push", "--", "origin", "HEAD:refs/heads/main"] for _, arguments in pushes))
         self.assertEqual(self.git("rev-parse", "main", root=self.collaboration), self.sha(self.group))
@@ -542,8 +542,8 @@ class GroupTests(unittest.TestCase):
     def test_deploy_direct_history_files_and_push_order(self):
         self.change(staged=True)
         self.commit()
-        args = vogsync.build_parser().parse_args(["deploy", "push_swap", "--branch", "submission"])
-        original = vogsync.git
+        args = cli.build_parser().parse_args(["deploy", "push_swap", "--branch", "submission"])
+        original = git_mod.git
         pushes = []
 
         def record(arguments, root=None, **kwargs):
@@ -553,8 +553,8 @@ class GroupTests(unittest.TestCase):
                 self.fail("group history must not be split")
             return original(arguments, root, **kwargs)
 
-        with patch.object(vogsync, "git", side_effect=record), contextlib.redirect_stdout(io.StringIO()):
-            vogsync.command_deploy(args, self.root)
+        with patch.object(deploy_mod, "git", side_effect=record), patch.object(git_mod, "git", side_effect=record), contextlib.redirect_stdout(io.StringIO()):
+            deploy_mod.command_deploy(args, self.root)
         self.assertEqual([root for root, _ in pushes], [self.group, self.root, self.group])
         self.assertNotIn("--force", pushes[0][1])
         self.assertNotIn("--force", pushes[1][1])

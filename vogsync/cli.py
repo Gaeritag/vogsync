@@ -1,0 +1,97 @@
+"""CLI argument parsing and subcommand dispatch."""
+
+import argparse
+
+from .commands import (
+    command_commit,
+    command_pin,
+    command_project_git,
+    command_remote,
+    command_status,
+)
+from .deploy import command_deploy
+from .doctor import command_doctor
+from .git import git
+from .groups import repository_root
+from .output import PROG, ToolError, VERSION, say
+
+
+def build_parser() -> argparse.ArgumentParser:
+    """Build the CLI with its fixed command name."""
+    parser = argparse.ArgumentParser(prog=PROG, description="Manage project-specific Vogsphere deployments from a main repo.")
+    parser.add_argument("-v", "--version", action="version", version="%(prog)s " + VERSION)
+    commands = parser.add_subparsers(dest="command", required=True)
+    remote = commands.add_parser("remote", help="Manage project remote URLs.")
+    remotes = remote.add_subparsers(dest="remote_command", required=True)
+    remote_set = remotes.add_parser("set", help="Set a project's remote URL.")
+    remote_set.add_argument("project")
+    remote_set.add_argument("url")
+    remote_get = remotes.add_parser("get", help="Print a project's remote URL.")
+    remote_get.add_argument("project")
+    remotes.add_parser("list", help="List configured remotes.")
+    commit = commands.add_parser("commit", help="Commit a regular project or group, automatically pinning groups.",
+                                 description="Regular projects commit the parent index (with -a: tracked changes in the project only). Groups commit their own index (with -a: tracked changes only), then create a separate pointer-only parent commit. Unrelated parent changes are preserved; successful commits are never rolled back.")
+    commit.add_argument("project", nargs="?", help="Project name; defaults to cwd.")
+    commit.add_argument("-m", "--message", required=True, help="Commit message.")
+    commit.add_argument("-a", "--all", action="store_true", help="Include tracked modifications and deletions, limited to the active project when applicable.")
+    commit.add_argument("-p", "--push", action="store_true", help="Push normally to configured upstreams: group first, then parent (group only with --no-pin).")
+    commit.add_argument("--no-pin", action="store_true", help="Group only: commit without recording the parent pointer; --push pushes only the group.")
+    pin = commands.add_parser("pin", help="Commit only a registered group's current pointer in the parent (no push).")
+    pin.add_argument("project", help="Registered top-level group name; already recorded is a safe no-op.")
+    deploy = commands.add_parser("deploy", help="Push the main repo to its upstream, then deploy a project.",
+                                 description="Push group (if applicable), then main repo upstreams without force; force-push project history only to Vogsphere. Groups require clean branches/upstreams and a matching committed parent pointer; --pull is unsupported for groups.")
+    deploy.add_argument("project")
+    deploy.add_argument("--pull", action="store_true", help="Regular projects only: fast-forward parent first, even in dry runs. Rejected for groups.")
+    deploy.add_argument("--dry-run", action="store_true", help="Select committed history and check remote read connectivity without pushing. Groups never update branches/pointers.")
+    deploy.add_argument("--branch", default="master", help="Target remote branch (default: master).")
+    status = commands.add_parser("status", help="Show repository status and configured remotes.")
+    status.add_argument("project", nargs="?", help="Show only this project's changes and remote (default: whole repo).")
+    status.add_argument("-r", "--remote", action="store_true", help="Check synchronization with Vogsphere remotes (requires network).")
+    for name, help_text in (("add", "Stage all changes in a project."),
+                            ("diff", "Show unstaged changes in a project."),
+                            ("log", "Show commits affecting a project."),
+                            ("restore", "Restore unstaged changes in a project.")):
+        project_command = commands.add_parser(name, help=help_text)
+        project_command.add_argument("project", nargs="?", help="Project name; defaults to cwd (required at repo root).")
+        if name == "diff":
+            project_command.add_argument("--cached", action="store_true", help="Show staged changes instead.")
+        if name == "restore":
+            project_command.add_argument("--staged", action="store_true", help="Unstage project changes instead.")
+    doctor = commands.add_parser("doctor", help="Diagnose Git health, project layout, and deployment configuration (read-only).")
+    doctor.add_argument("-r", "--remote", action="store_true", help="Also check read access to main repo and project remotes (requires network).")
+    doctor.add_argument("--branch", default="master", help="Project remote branch to check (default: master).")
+    return parser
+
+
+def main() -> int:
+    """Dispatch a command and convert expected failures to exit codes."""
+    args = build_parser().parse_args()
+    try:
+        root = repository_root()
+        if args.command == "remote":
+            command_remote(args, root)
+        elif args.command == "commit":
+            command_commit(args, root)
+        elif args.command == "pin":
+            command_pin(args, root)
+        elif args.command == "deploy":
+            command_deploy(args, root)
+        elif args.command == "status":
+            command_status(root, args.remote, args.project)
+        elif args.command in ("add", "diff", "log", "restore"):
+            command_project_git(args, root)
+        elif args.command == "doctor":
+            if not args.branch or args.branch.startswith("-"):
+                raise ToolError("Invalid target branch: {!r}".format(args.branch))
+            git(["check-ref-format", "refs/heads/" + args.branch], root)
+            return 0 if command_doctor(root, args.remote, args.branch) else 1
+        return 0
+    except ToolError as exc:
+        say("{}: error: {}".format(PROG, exc), "error", error=True)
+        return 1
+    except KeyboardInterrupt:
+        say("{}: interrupted".format(PROG), "warning", error=True)
+        return 1
+    except OSError as exc:
+        say("{}: error: {}".format(PROG, exc), "error", error=True)
+        return 1
