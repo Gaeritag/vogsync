@@ -12,35 +12,51 @@ import unittest
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from tests import _helpers
 from vogsync import cli, deploy as deploy_mod, git as git_mod, output
 
 
 class DeployTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls._template_dir = tempfile.TemporaryDirectory(prefix="vogsync-deploy-tpl-")
+        cls._template_base = Path(cls._template_dir.name)
+        env = _helpers.isolated_git_env(cls._template_base)
+        with patch.dict(os.environ, env, clear=True):
+            root = cls._template_base / "main repo"
+            root.mkdir()
+            for args in (
+                ("init", "-b", "main"),
+                ("config", "user.name", "Deploy Test"),
+                ("config", "user.email", "deploy@example.invalid"),
+            ):
+                subprocess.run(["git", *args], cwd=root, check=True, capture_output=True, text=True)
+            (root / "libft").mkdir()
+            (root / "libft" / "code.c").write_text("initial\n", encoding="utf-8")
+            subprocess.run(["git", "add", "."], cwd=root, check=True, capture_output=True, text=True)
+            subprocess.run(["git", "commit", "-m", "Initial projects"], cwd=root, check=True, capture_output=True, text=True)
+            github = cls._template_base / "github.git"
+            vogsphere = cls._template_base / "vogsphere.git"
+            for destination in (github, vogsphere):
+                subprocess.run(["git", "init", "--bare", str(destination)], check=True, capture_output=True)
+            subprocess.run(["git", "remote", "add", "origin", str(github)], cwd=root, check=True, capture_output=True)
+
+    @classmethod
+    def tearDownClass(cls):
+        _helpers.remove_tree(cls._template_base)
+        cls._template_dir.cleanup()
+
     def setUp(self):
         temporary = tempfile.TemporaryDirectory(prefix="vogsync-deploy-test-")
         self.addCleanup(temporary.cleanup)
         self.base = Path(temporary.name)
+        _helpers.copy_template(self._template_base, self.base, ("main repo/.git/config",))
         self.root = self.base / "main repo"
-        self.root.mkdir()
-        env = {key: value for key, value in os.environ.items() if not key.startswith("GIT_")}
-        env.update(HOME=str(self.base), XDG_CONFIG_HOME=str(self.base),
-                   GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=os.devnull,
-                   GIT_TERMINAL_PROMPT="0")
-        environment = patch.dict(os.environ, env, clear=True)
-        environment.start()
-        self.addCleanup(environment.stop)
-        self.git("init", "-b", "main")
-        self.git("config", "user.name", "Deploy Test")
-        self.git("config", "user.email", "deploy@example.invalid")
-        (self.root / "libft").mkdir()
-        (self.root / "libft" / "code.c").write_text("initial\n")
-        self.git("add", ".")
-        self.git("commit", "-m", "Initial projects")
         self.github = self.base / "github.git"
         self.vogsphere = self.base / "vogsphere.git"
-        for destination in (self.github, self.vogsphere):
-            self.git("init", "--bare", str(destination))
-        self.git("remote", "add", "origin", str(self.github))
+        environment = patch.dict(os.environ, _helpers.isolated_git_env(self.base), clear=True)
+        environment.start()
+        self.addCleanup(environment.stop)
         self.configure(self.vogsphere)
         self.git("add", ".vogsync.json")
         self.git("commit", "-m", "Track project configuration")

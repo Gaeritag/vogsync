@@ -6,34 +6,48 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
-
-SCRIPT = Path(__file__).resolve().parents[1] / "vogsync.py"
+from tests import _helpers
 
 
 class ProjectGitTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls._template_dir = tempfile.TemporaryDirectory(prefix="vogsync-project-git-tpl-")
+        cls._template_base = Path(cls._template_dir.name)
+        env = _helpers.isolated_git_env(cls._template_base)
+        with patch.dict(os.environ, env, clear=True):
+            for args in (
+                ("init", "-b", "main"),
+                ("config", "user.name", "Test"),
+                ("config", "user.email", "test@example.invalid"),
+            ):
+                subprocess.run(["git", *args], cwd=cls._template_base, check=True, capture_output=True, text=True)
+            for project in ("libft", "ft_printf"):
+                (cls._template_base / project).mkdir()
+                (cls._template_base / project / "code.c").write_text("initial\n", encoding="utf-8")
+            subprocess.run(["git", "add", "."], cwd=cls._template_base, check=True, capture_output=True, text=True)
+            subprocess.run(["git", "commit", "-m", "Initial projects"], cwd=cls._template_base, check=True, capture_output=True, text=True)
+
+    @classmethod
+    def tearDownClass(cls):
+        _helpers.remove_tree(cls._template_base)
+        cls._template_dir.cleanup()
+
     def setUp(self):
         temporary = tempfile.TemporaryDirectory(prefix="vogsync-project-git-")
         self.addCleanup(temporary.cleanup)
         self.root = Path(temporary.name)
-        self.env = {key: value for key, value in os.environ.items() if not key.startswith("GIT_")}
-        self.env.update(GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=os.devnull)
-        self.git("init", "-b", "main")
-        self.git("config", "user.name", "Test")
-        self.git("config", "user.email", "test@example.invalid")
-        for project in ("libft", "ft_printf"):
-            (self.root / project).mkdir()
-            (self.root / project / "code.c").write_text("initial\n")
-        self.git("add", ".")
-        self.git("commit", "-m", "Initial projects")
+        _helpers.copy_template(self._template_base, self.root)
+        self.env = _helpers.isolated_git_env(self.root)
 
     def git(self, *args):
         return subprocess.run(["git", *args], cwd=self.root, env=self.env,
                               capture_output=True, text=True, check=True).stdout
 
     def vogsync(self, *args, cwd=None):
-        return subprocess.run([sys.executable, str(SCRIPT), *args], cwd=cwd or self.root,
-                              env=self.env, capture_output=True, text=True)
+        return _helpers.run_cli(args, cwd=cwd or self.root, env=self.env)
 
     def test_status_project_filters_changes_and_remotes(self):
         for project in ("libft", "ft_printf"):

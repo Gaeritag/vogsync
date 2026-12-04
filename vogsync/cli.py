@@ -2,6 +2,7 @@
 
 import argparse
 import sys
+from typing import List, Optional
 
 from .commands import (
     command_commit,
@@ -95,10 +96,10 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
-def main() -> int:
+def main(argv: Optional[List[str]] = None) -> int:
     """Dispatch a command and convert expected failures to exit codes."""
     parser = build_parser()
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
     try:
         if args.command is None:
             if not (sys.stdin.isatty() and sys.stdout.isatty()):

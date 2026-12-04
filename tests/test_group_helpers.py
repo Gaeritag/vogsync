@@ -12,21 +12,79 @@ import unittest
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from tests import _helpers
 from vogsync import cli, deploy as deploy_mod, groups, output, tui
 
 
 class GroupHelperTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls._template_dir = tempfile.TemporaryDirectory(prefix="vogsync-group-helpers-tpl-")
+        cls._template_base = Path(cls._template_dir.name)
+        env = _helpers.isolated_git_env(
+            cls._template_base,
+            GIT_CONFIG_COUNT="1",
+            GIT_CONFIG_KEY_0="protocol.file.allow",
+            GIT_CONFIG_VALUE_0="always",
+        )
+        with patch.dict(os.environ, env, clear=True):
+            root = cls._template_base / "monorepo"
+            root.mkdir()
+            cls._git("init", "-b", "main", root=root)
+            cls._identity(root)
+            (root / "README.md").write_text("main repo\n", encoding="utf-8")
+            (root / "regular").mkdir()
+            (root / "regular" / "file.c").write_text("regular\n", encoding="utf-8")
+            cls._git("add", ".", root=root)
+            cls._git("commit", "-m", "initial monorepo", root=root)
+
+            parent_remote = cls._template_base / "parent.git"
+            collab = cls._template_base / "collab.git"
+            vogsphere = cls._template_base / "vogsphere.git"
+            for bare in (parent_remote, collab, vogsphere):
+                cls._git("init", "--bare", str(bare), root=cls._template_base)
+
+            cls._git("remote", "add", "origin", str(parent_remote), root=root)
+            cls._git("push", "-u", "origin", "main", root=root)
+
+            seed = cls._template_base / "seed"
+            seed.mkdir()
+            cls._git("init", "-b", "main", root=seed)
+            cls._identity(seed)
+            (seed / "main.c").write_text("v1\n", encoding="utf-8")
+            cls._git("add", ".", root=seed)
+            cls._git("commit", "-m", "initial group", root=seed)
+            cls._git("remote", "add", "origin", str(collab), root=seed)
+            cls._git("push", "-u", "origin", "main", root=seed)
+
+    @classmethod
+    def tearDownClass(cls):
+        _helpers.remove_tree(cls._template_base)
+        cls._template_dir.cleanup()
+
+    @classmethod
+    def _git(cls, *args, root):
+        return subprocess.run(
+            ["git", *args],
+            cwd=root,
+            check=True,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+        ).stdout.strip()
+
+    @classmethod
+    def _identity(cls, root):
+        cls._git("config", "user.name", "Group Tester", root=root)
+        cls._git("config", "user.email", "group@example.invalid", root=root)
+
     def setUp(self):
         temporary = tempfile.TemporaryDirectory(prefix="vogsync-group-helpers-")
         self.addCleanup(temporary.cleanup)
         self.base = Path(temporary.name)
-        env = {key: value for key, value in os.environ.items() if not key.startswith("GIT_")}
-        env.update(
-            HOME=str(self.base),
-            XDG_CONFIG_HOME=str(self.base),
-            GIT_CONFIG_NOSYSTEM="1",
-            GIT_CONFIG_GLOBAL=os.devnull,
-            GIT_TERMINAL_PROMPT="0",
+        _helpers.copy_template(self._template_base, self.base, ("monorepo/.git/config", "seed/.git/config"))
+        env = _helpers.isolated_git_env(
+            self.base,
             GIT_CONFIG_COUNT="1",
             GIT_CONFIG_KEY_0="protocol.file.allow",
             GIT_CONFIG_VALUE_0="always",
@@ -36,34 +94,9 @@ class GroupHelperTests(unittest.TestCase):
         self.addCleanup(environment.stop)
 
         self.root = self.base / "monorepo"
-        self.root.mkdir()
-        self.git("init", "-b", "main")
-        self.identity(self.root)
-        (self.root / "README.md").write_text("main repo\n")
-        (self.root / "regular").mkdir()
-        (self.root / "regular" / "file.c").write_text("regular\n")
-        self.git("add", ".")
-        self.git("commit", "-m", "initial monorepo")
-
         self.parent_remote = self.base / "parent.git"
         self.collab = self.base / "collab.git"
         self.vogsphere = self.base / "vogsphere.git"
-        for bare in (self.parent_remote, self.collab, self.vogsphere):
-            self.git("init", "--bare", str(bare))
-
-        self.git("remote", "add", "origin", str(self.parent_remote))
-        self.git("push", "-u", "origin", "main")
-
-        # Seed shared collaboration repository.
-        seed = self.base / "seed"
-        seed.mkdir()
-        self.git("init", "-b", "main", root=seed)
-        self.identity(seed)
-        (seed / "main.c").write_text("v1\n")
-        self.git("add", ".", root=seed)
-        self.git("commit", "-m", "initial group", root=seed)
-        self.git("remote", "add", "origin", str(self.collab), root=seed)
-        self.git("push", "-u", "origin", "main", root=seed)
 
     def git(self, *args, root=None):
         return subprocess.run(
@@ -80,13 +113,7 @@ class GroupHelperTests(unittest.TestCase):
         self.git("config", "user.email", "group@example.invalid", root=root)
 
     def run_cli(self, *args, cwd=None):
-        return subprocess.run(
-            [sys.executable, str(Path(__file__).resolve().parents[1] / "vogsync.py"), *args],
-            cwd=cwd or self.root,
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-        )
+        return _helpers.run_cli(args, cwd=cwd or self.root)
 
     def ok(self, *args, cwd=None):
         result = self.run_cli(*args, cwd=cwd)

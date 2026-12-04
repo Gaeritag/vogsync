@@ -12,32 +12,47 @@ import unittest
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from tests import _helpers
 from vogsync import cli, commands, config, doctor as doctor_mod, output as out_mod
 
 
 class DoctorTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls._template_dir = tempfile.TemporaryDirectory(prefix="vogsync-doctor-tpl-")
+        cls._template_base = Path(cls._template_dir.name)
+        env = _helpers.isolated_git_env(cls._template_base)
+        with patch.dict(os.environ, env, clear=True):
+            root = cls._template_base / "monorepo"
+            root.mkdir()
+            for args in (
+                ("init", "-b", "main"),
+                ("config", "user.name", "Doctor Test"),
+                ("config", "user.email", "doctor@example.invalid"),
+            ):
+                subprocess.run(["git", *args], cwd=root, check=True, capture_output=True, text=True)
+            (root / "libft").mkdir()
+            (root / "libft" / "Makefile").write_text("all:\n\t@true\n", encoding="utf-8")
+            subprocess.run(["git", "add", "."], cwd=root, check=True, capture_output=True, text=True)
+            subprocess.run(["git", "commit", "-m", "Initial projects"], cwd=root, check=True, capture_output=True, text=True)
+            destination = cls._template_base / "libft.git"
+            subprocess.run(["git", "init", "--bare", str(destination)], check=True, capture_output=True)
+
+    @classmethod
+    def tearDownClass(cls):
+        _helpers.remove_tree(cls._template_base)
+        cls._template_dir.cleanup()
+
     def setUp(self):
         self.temporary = tempfile.TemporaryDirectory(prefix="vogsync-test-")
         self.addCleanup(self.temporary.cleanup)
         self.base = Path(self.temporary.name)
+        _helpers.copy_template(self._template_base, self.base)
         self.root = self.base / "monorepo"
-        self.root.mkdir()
-        env = {key: value for key, value in os.environ.items() if not key.startswith("GIT_")}
-        env.update(HOME=str(self.base), XDG_CONFIG_HOME=str(self.base),
-                   GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=os.devnull,
-                   GIT_TERMINAL_PROMPT="0")
-        self.environment = patch.dict(os.environ, env, clear=True)
+        self.destination = self.base / "libft.git"
+        self.environment = patch.dict(os.environ, _helpers.isolated_git_env(self.base), clear=True)
         self.environment.start()
         self.addCleanup(self.environment.stop)
-        self.git("init", "-b", "main")
-        self.git("config", "user.name", "Doctor Test")
-        self.git("config", "user.email", "doctor@example.invalid")
-        (self.root / "libft").mkdir()
-        (self.root / "libft" / "Makefile").write_text("all:\n\t@true\n")
-        self.git("add", ".")
-        self.git("commit", "-m", "Initial projects")
-        self.destination = self.base / "libft.git"
-        subprocess.run(["git", "init", "--bare", str(self.destination)], check=True, capture_output=True)
         self.configure({"libft": str(self.destination)})
         self.git("add", out_mod.CONFIG_FILE_NAME)
         self.git("commit", "-m", "Track project configuration")

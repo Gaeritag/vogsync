@@ -10,38 +10,57 @@ import unittest
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from tests import _helpers
 from vogsync import groups
 
 
 class PullTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls._template_dir = tempfile.TemporaryDirectory(prefix="vogsync-pull-tpl-")
+        cls._template_base = Path(cls._template_dir.name)
+        env = _helpers.isolated_git_env(cls._template_base)
+        with patch.dict(os.environ, env, clear=True):
+            root = cls._template_base / "main repo"
+            root.mkdir()
+            cls._git("init", "-b", "main", root=root)
+            cls._git("config", "user.name", "Pull Test", root=root)
+            cls._git("config", "user.email", "pull@example.invalid", root=root)
+            (root / "README.md").write_text("monorepo\n", encoding="utf-8")
+            (root / "libft").mkdir()
+            (root / "libft" / "a.c").write_text("v1\n", encoding="utf-8")
+            (root / "libft" / "old.c").write_text("remove me\n", encoding="utf-8")
+            cls._git("add", ".", root=root)
+            cls._git("commit", "-m", "Initial projects", root=root)
+
+            github = cls._template_base / "github.git"
+            vogsphere = cls._template_base / "vogsphere.git"
+            for remote in (github, vogsphere):
+                cls._git("init", "--bare", str(remote), root=cls._template_base)
+            cls._git("remote", "add", "origin", str(github), root=root)
+
+    @classmethod
+    def tearDownClass(cls):
+        _helpers.remove_tree(cls._template_base)
+        cls._template_dir.cleanup()
+
+    @classmethod
+    def _git(cls, *args, root):
+        return subprocess.run(["git", *args], cwd=root, check=True,
+                              capture_output=True, text=True, encoding="utf-8").stdout.strip()
+
     def setUp(self):
         temporary = tempfile.TemporaryDirectory(prefix="vogsync-pull-test-")
         self.addCleanup(temporary.cleanup)
         self.base = Path(temporary.name)
-        env = {key: value for key, value in os.environ.items() if not key.startswith("GIT_")}
-        env.update(HOME=str(self.base), XDG_CONFIG_HOME=str(self.base),
-                   GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=os.devnull,
-                   GIT_TERMINAL_PROMPT="0")
-        environment = patch.dict(os.environ, env, clear=True)
+        _helpers.copy_template(self._template_base, self.base, ("main repo/.git/config",))
+        environment = patch.dict(os.environ, _helpers.isolated_git_env(self.base), clear=True)
         environment.start()
         self.addCleanup(environment.stop)
 
         self.root = self.base / "main repo"
-        self.root.mkdir()
-        self.git("init", "-b", "main")
-        self.identity(self.root)
-        (self.root / "README.md").write_text("monorepo\n")
-        (self.root / "libft").mkdir()
-        (self.root / "libft" / "a.c").write_text("v1\n")
-        (self.root / "libft" / "old.c").write_text("remove me\n")
-        self.git("add", ".")
-        self.git("commit", "-m", "Initial projects")
-
         self.github = self.base / "github.git"
         self.vogsphere = self.base / "vogsphere.git"
-        for remote in (self.github, self.vogsphere):
-            self.git("init", "--bare", str(remote))
-        self.git("remote", "add", "origin", str(self.github))
         self.configure({"libft": str(self.vogsphere)})
         self.git("add", ".vogsync.json")
         self.git("commit", "-m", "Track configuration")
@@ -59,8 +78,7 @@ class PullTests(unittest.TestCase):
         (self.root / ".vogsync.json").write_text(json.dumps(config))
 
     def run_cli(self, *args, cwd=None):
-        return subprocess.run([sys.executable, str(Path(__file__).resolve().parents[1] / "vogsync.py"), *args],
-                              cwd=cwd or self.root, capture_output=True, text=True, encoding="utf-8")
+        return _helpers.run_cli(args, cwd=cwd or self.root)
 
     def ok(self, *args, cwd=None):
         result = self.run_cli(*args, cwd=cwd)

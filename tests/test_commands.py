@@ -11,37 +11,46 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
+from tests import _helpers
 from vogsync import cli, commands, git as git_mod, output
 
 
 class CommandAndGitTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls._template_dir = tempfile.TemporaryDirectory(prefix="vogsync-cmd-tpl-")
+        cls._template_base = Path(cls._template_dir.name)
+        env = _helpers.isolated_git_env(cls._template_base)
+        with patch.dict(os.environ, env, clear=True):
+            root = cls._template_base / "monorepo"
+            root.mkdir()
+            for args in (
+                ("init", "-b", "main"),
+                ("config", "user.name", "Cmd Test"),
+                ("config", "user.email", "cmd@example.invalid"),
+            ):
+                subprocess.run(["git", *args], cwd=root, check=True, capture_output=True, text=True)
+            (root / "libft").mkdir()
+            (root / "libft" / "a.c").write_text("v1\n", encoding="utf-8")
+            (root / "ft_printf").mkdir()
+            (root / "ft_printf" / "b.c").write_text("v1\n", encoding="utf-8")
+            subprocess.run(["git", "add", "."], cwd=root, check=True, capture_output=True, text=True)
+            subprocess.run(["git", "commit", "-m", "initial"], cwd=root, check=True, capture_output=True, text=True)
+
+    @classmethod
+    def tearDownClass(cls):
+        _helpers.remove_tree(cls._template_base)
+        cls._template_dir.cleanup()
+
     def setUp(self):
         temporary = tempfile.TemporaryDirectory(prefix="vogsync-cmd-test-")
         self.addCleanup(temporary.cleanup)
         self.base = Path(temporary.name)
-        env = {key: value for key, value in os.environ.items() if not key.startswith("GIT_")}
-        env.update(
-            HOME=str(self.base),
-            XDG_CONFIG_HOME=str(self.base),
-            GIT_CONFIG_NOSYSTEM="1",
-            GIT_CONFIG_GLOBAL=os.devnull,
-            GIT_TERMINAL_PROMPT="0",
-        )
-        environment = patch.dict(os.environ, env, clear=True)
+        _helpers.copy_template(self._template_base, self.base)
+        environment = patch.dict(os.environ, _helpers.isolated_git_env(self.base), clear=True)
         environment.start()
         self.addCleanup(environment.stop)
-
         self.root = self.base / "monorepo"
-        self.root.mkdir()
-        self.git("init", "-b", "main")
-        self.git("config", "user.name", "Cmd Test")
-        self.git("config", "user.email", "cmd@example.invalid")
-        (self.root / "libft").mkdir()
-        (self.root / "libft" / "a.c").write_text("v1\n")
-        (self.root / "ft_printf").mkdir()
-        (self.root / "ft_printf" / "b.c").write_text("v1\n")
-        self.git("add", ".")
-        self.git("commit", "-m", "initial")
 
     def git(self, *args, root=None):
         return subprocess.run(
@@ -54,13 +63,7 @@ class CommandAndGitTests(unittest.TestCase):
         ).stdout.strip()
 
     def run_cli(self, *args, cwd=None):
-        return subprocess.run(
-            [sys.executable, str(Path(__file__).resolve().parents[1] / "vogsync.py"), *args],
-            cwd=cwd or self.root,
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-        )
+        return _helpers.run_cli(args, cwd=cwd or self.root)
 
     def test_remote_list_get_set_and_errors(self):
         out = self.run_cli("remote", "list")

@@ -12,50 +12,86 @@ import unittest
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from tests import _helpers
 from vogsync import cli, commands, config, deploy as deploy_mod, doctor as doctor_mod, git as git_mod, groups
 
 
 class GroupTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls._template_dir = tempfile.TemporaryDirectory(prefix="vogsync-groups-tpl-")
+        cls._template_base = Path(cls._template_dir.name)
+        env = _helpers.isolated_git_env(cls._template_base)
+        with patch.dict(os.environ, env, clear=True):
+            root = cls._template_base / "main repo"
+            source = cls._template_base / "source"
+            group = root / "push_swap"
+            for repository in (root, source):
+                repository.mkdir()
+                cls._git("init", "-b", "main", root=repository)
+                cls._identity(repository)
+                (repository / "code.c").write_text("initial\n", encoding="utf-8")
+                cls._git("add", ".", root=repository)
+                cls._git("commit", "-m", "initial", root=repository)
+            collaboration = cls._template_base / "collaboration.git"
+            parent_remote = cls._template_base / "parent.git"
+            destination = cls._template_base / "vogsphere.git"
+            for remote in (collaboration, parent_remote, destination):
+                cls._git("init", "--bare", str(remote), root=cls._template_base)
+            cls._git("remote", "add", "origin", str(collaboration), root=source)
+            cls._git("push", "-u", "origin", "main", root=source)
+            cls._git("-c", "protocol.file.allow=always", "submodule", "add", "-b", "main",
+                     str(collaboration), "push_swap", root=root)
+            cls._identity(group)
+            (root / "regular").mkdir()
+            (root / "regular" / "file").write_text("regular\n", encoding="utf-8")
+            cls._git("remote", "add", "origin", str(parent_remote), root=root)
+            cls._initial_group = cls._git("rev-parse", "HEAD", root=group)
+
+    @classmethod
+    def tearDownClass(cls):
+        _helpers.remove_tree(cls._template_base)
+        cls._template_dir.cleanup()
+
+    @classmethod
+    def _git(cls, *args, root):
+        return subprocess.run(["git", *args], cwd=root, check=True,
+                              capture_output=True, text=True).stdout.strip()
+
+    @classmethod
+    def _identity(cls, root):
+        cls._git("config", "user.name", "Test", root=root)
+        cls._git("config", "user.email", "test@example.invalid", root=root)
+
     def setUp(self):
         temporary = tempfile.TemporaryDirectory(prefix="vogsync-groups-")
         self.addCleanup(temporary.cleanup)
         self.base = Path(temporary.name)
-        env = {key: value for key, value in os.environ.items() if not key.startswith("GIT_")}
-        env.update(HOME=str(self.base), XDG_CONFIG_HOME=str(self.base),
-                   GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=os.devnull,
-                   GIT_TERMINAL_PROMPT="0")
-        environment = patch.dict(os.environ, env, clear=True)
+        _helpers.copy_template(
+            self._template_base,
+            self.base,
+            (
+                "main repo/.gitmodules",
+                "main repo/.git/config",
+                "main repo/.git/modules/push_swap/config",
+                "source/.git/config",
+            ),
+        )
+        environment = patch.dict(os.environ, _helpers.isolated_git_env(self.base), clear=True)
         environment.start()
         self.addCleanup(environment.stop)
         self.root = self.base / "main repo"
         self.source = self.base / "source"
         self.group = self.root / "push_swap"
-        for repository in (self.root, self.source):
-            repository.mkdir()
-            self.git("init", "-b", "main", root=repository)
-            self.identity(repository)
-            (repository / "code.c").write_text("initial\n")
-            self.git("add", ".", root=repository)
-            self.git("commit", "-m", "initial", root=repository)
         self.collaboration = self.base / "collaboration.git"
         self.parent_remote = self.base / "parent.git"
         self.destination = self.base / "vogsphere.git"
-        for remote in (self.collaboration, self.parent_remote, self.destination):
-            self.git("init", "--bare", str(remote))
-        self.git("remote", "add", "origin", str(self.collaboration), root=self.source)
-        self.git("push", "-u", "origin", "main", root=self.source)
-        self.git("-c", "protocol.file.allow=always", "submodule", "add", "-b", "main",
-                 str(self.collaboration), "push_swap")
-        self.identity(self.group)
-        (self.root / "regular").mkdir()
-        (self.root / "regular" / "file").write_text("regular\n")
         self.configure(self.destination)
         self.git("add", ".")
         self.git("commit", "-m", "register group")
-        self.git("remote", "add", "origin", str(self.parent_remote))
         self.git("push", "-u", "origin", "main")
         self.initial_parent = self.sha(self.root)
-        self.initial_group = self.sha(self.group)
+        self.initial_group = self._initial_group
 
     def git(self, *args, root=None):
         return subprocess.run(["git", *args], cwd=root or self.root, check=True,
@@ -72,8 +108,7 @@ class GroupTests(unittest.TestCase):
         (self.root / ".vogsync.json").write_text(json.dumps({"push_swap": str(destination), "exclude": ["other"]}))
 
     def run_cli(self, *args, cwd=None):
-        return subprocess.run([sys.executable, str(Path(__file__).resolve().parents[1] / "vogsync.py"), *args],
-                              cwd=cwd or self.root, capture_output=True, text=True)
+        return _helpers.run_cli(args, cwd=cwd or self.root)
 
     def ok(self, *args, cwd=None):
         result = self.run_cli(*args, cwd=cwd)

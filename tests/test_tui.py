@@ -12,21 +12,57 @@ import unittest
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from tests import _helpers
 from vogsync import config, groups, tui
 
 
 class TuiTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls._template_dir = tempfile.TemporaryDirectory(prefix="vogsync-tui-tpl-")
+        cls._template_root = Path(cls._template_dir.name)
+        cls._empty_base = cls._template_root / "empty"
+        cls._standard_base = cls._template_root / "standard"
+
+        for base in (cls._empty_base, cls._standard_base):
+            base.mkdir()
+            with patch.dict(os.environ, _helpers.isolated_git_env(base, NO_COLOR="1"), clear=True):
+                root = base / "monorepo"
+                root.mkdir()
+                for args in (
+                    ("init", "-b", "main"),
+                    ("config", "user.name", "TUI Test"),
+                    ("config", "user.email", "tui@example.invalid"),
+                ):
+                    subprocess.run(["git", *args], cwd=root, check=True, capture_output=True, text=True)
+
+        with patch.dict(os.environ, _helpers.isolated_git_env(cls._standard_base, NO_COLOR="1"), clear=True):
+            root = cls._standard_base / "monorepo"
+            (root / "libft").mkdir()
+            (root / "libft" / "code.c").write_text("v1\n", encoding="utf-8")
+            (root / "ft_printf").mkdir()
+            (root / "ft_printf" / "code.c").write_text("v1\n", encoding="utf-8")
+            subprocess.run(["git", "add", "."], cwd=root, check=True, capture_output=True, text=True)
+            subprocess.run(["git", "commit", "-m", "initial"], cwd=root, check=True, capture_output=True, text=True)
+            github = cls._standard_base / "github.git"
+            vog_libft = cls._standard_base / "vog_libft.git"
+            vog_printf = cls._standard_base / "vog_printf.git"
+            for remote in (github, vog_libft, vog_printf):
+                subprocess.run(["git", "init", "--bare", str(remote)], check=True, capture_output=True)
+            subprocess.run(["git", "remote", "add", "origin", str(github)], cwd=root, check=True, capture_output=True)
+
+    @classmethod
+    def tearDownClass(cls):
+        _helpers.remove_tree(cls._template_root)
+        cls._template_dir.cleanup()
+
     def setUp(self):
         temporary = tempfile.TemporaryDirectory(prefix="vogsync-tui-test-")
         self.addCleanup(temporary.cleanup)
         self.base = Path(temporary.name)
-        env = {key: value for key, value in os.environ.items() if not key.startswith("GIT_")}
-        env.update(
-            HOME=str(self.base),
-            XDG_CONFIG_HOME=str(self.base),
-            GIT_CONFIG_NOSYSTEM="1",
-            GIT_CONFIG_GLOBAL=os.devnull,
-            GIT_TERMINAL_PROMPT="0",
+        _helpers.copy_template(self._empty_base, self.base)
+        env = _helpers.isolated_git_env(
+            self.base,
             GIT_CONFIG_COUNT="1",
             GIT_CONFIG_KEY_0="protocol.file.allow",
             GIT_CONFIG_VALUE_0="always",
@@ -37,28 +73,16 @@ class TuiTests(unittest.TestCase):
         self.addCleanup(environment.stop)
 
         self.root = self.base / "monorepo"
-        self.root.mkdir()
-        self.git("init", "-b", "main")
-        self.git("config", "user.name", "TUI Test")
-        self.git("config", "user.email", "tui@example.invalid")
 
     def git(self, *args, root=None):
         return subprocess.run(["git", *args], cwd=root or self.root, check=True,
                               capture_output=True, text=True, encoding="utf-8").stdout.strip()
 
     def init_standard_repo(self):
-        (self.root / "libft").mkdir(exist_ok=True)
-        (self.root / "libft" / "code.c").write_text("v1\n")
-        (self.root / "ft_printf").mkdir(exist_ok=True)
-        (self.root / "ft_printf" / "code.c").write_text("v1\n")
-        self.git("add", ".")
-        self.git("commit", "-m", "initial")
+        _helpers.copy_template(self._standard_base, self.base, ("monorepo/.git/config",))
         self.github = self.base / "github.git"
         self.vog_libft = self.base / "vog_libft.git"
         self.vog_printf = self.base / "vog_printf.git"
-        for remote in (self.github, self.vog_libft, self.vog_printf):
-            self.git("init", "--bare", str(remote))
-        self.git("remote", "add", "origin", str(self.github))
         (self.root / ".vogsync.json").write_text(json.dumps({
             "libft": str(self.vog_libft),
             "ft_printf": str(self.vog_printf),
