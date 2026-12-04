@@ -20,10 +20,10 @@ WINDOWS_LAUNCHER = (
     "@echo off\r\n"
     "setlocal DisableDelayedExpansion\r\n"
     'py -3 -c "import sys; sys.exit(sys.version_info < (3, 9))" >nul 2>&1\r\n'
-    "if not errorlevel 1 (\r\n"
-    '    py -3 "%~dp0vogsync.py" %*\r\n'
-    "    exit /b\r\n"
-    ")\r\n"
+    "if errorlevel 1 goto :use_python\r\n"
+    'py -3 "%~dp0vogsync.py" %*\r\n'
+    "exit /b %errorlevel%\r\n"
+    ":use_python\r\n"
     'python "%~dp0vogsync.py" %*\r\n'
     "exit /b %errorlevel%\r\n"
 )
