@@ -14,6 +14,7 @@ from .doctor import command_doctor
 from .git import git
 from .groups import repository_root
 from .output import PROG, ToolError, VERSION, say
+from .pull import command_pull
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -44,6 +45,15 @@ def build_parser() -> argparse.ArgumentParser:
     deploy.add_argument("--pull", action="store_true", help="Regular projects only: fast-forward parent first, even in dry runs. Rejected for groups.")
     deploy.add_argument("--dry-run", action="store_true", help="Select committed history and check remote read connectivity without pushing. Groups never update branches/pointers.")
     deploy.add_argument("--branch", default="master", help="Target remote branch (default: master).")
+    pull = commands.add_parser(
+        "pull",
+        help="Pull a project from its configured remote URL into its project folder.",
+        description="Fetch the configured project remote branch and update the project directory in a new commit, preserving unrelated changes in the main repo. Group repositories pull into the group checkout and leave parent pinning explicit.",
+    )
+    pull.add_argument("project")
+    pull.add_argument("--branch", default="master", help="Remote branch to pull from (default: master).")
+    pull.add_argument("--dry-run", action="store_true", help="Check remote branch reachability without pulling or changing local files.")
+    pull.add_argument("--force", action="store_true", help="Regular projects only: replace the project directory with the remote branch in a new commit on unrelated histories or conflicts.")
     status = commands.add_parser("status", help="Show repository status and configured remotes.")
     status.add_argument("project", nargs="?", help="Show only this project's changes and remote (default: whole repo).")
     status.add_argument("-r", "--remote", action="store_true", help="Check synchronization with Vogsphere remotes (requires network).")
@@ -76,6 +86,8 @@ def main() -> int:
             command_pin(args, root)
         elif args.command == "deploy":
             command_deploy(args, root)
+        elif args.command == "pull":
+            command_pull(args, root)
         elif args.command == "status":
             command_status(root, args.remote, args.project)
         elif args.command in ("add", "diff", "log", "restore"):
